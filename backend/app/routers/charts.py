@@ -956,7 +956,11 @@ def get_market_flow_dates():
         conn = sqlite3.connect(db_path)
         cursor = conn.cursor()
         try:
-            cursor.execute("SELECT DISTINCT date FROM market_flow ORDER BY date ASC")
+            cursor.execute("""
+                SELECT DISTINCT date FROM market_flow
+                WHERE time >= '09:00' AND time <= '15:45'
+                ORDER BY date ASC
+            """)
             rows = cursor.fetchall()
             return [row[0] for row in rows if row[0]]
         except Exception as e:
@@ -1680,11 +1684,11 @@ def get_supply_demand_price_profile(
 def get_avwap_chart_data(
     request: Request,
     market: str = Query("kospi", description="kospi | kosdaq | sp500 | nasdaq100 | dow | sox | etf"),
-    interval: str = Query("1D", description="1D | 1W | 1M | 1Y"),
+    interval: str = Query("1D", description="1D | 1W | 1M | 1Q | 1Y"),
     symbol: Optional[str] = Query(None, description="개별 종목코드 또는 종목명 (예: 005930, 삼성전자, 069500, KODEX 200)"),
 ):
     """
-    KOSPI / KOSDAQ / S&P500 / NASDAQ100 / DOW / SOX 지수, 개별 주식 또는 ETF의 AVWAP(Anchored VWAP) 및 다중 주기(1D/1W/1M/1Y) 기술 지표 차트 데이터를 반환합니다.
+    KOSPI / KOSDAQ / S&P500 / NASDAQ100 / DOW / SOX 지수, 개별 주식 또는 ETF의 AVWAP(Anchored VWAP) 및 다중 주기(1D/1W/1M/1Q/1Y) 기술 지표 차트 데이터를 반환합니다.
     사전 압축(pre-compressed gzip) 캐시를 적용하여 응답 지연을 최소화합니다.
     """
     wants_gzip = "gzip" in request.headers.get("accept-encoding", "")

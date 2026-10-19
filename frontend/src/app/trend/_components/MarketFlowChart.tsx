@@ -156,7 +156,9 @@ export const MarketFlowChart: React.FC<MarketFlowChartProps> = () => {
       emini_nasdaq: null as number | null,
     };
     if (!chartData?.data || !prevDate) return empty;
-    const prevRows = chartData.data.filter((p) => p.date === prevDate);
+    const prevRows = chartData.data.filter(
+      (p) => p.date === prevDate && p.time >= "09:00" && p.time <= "15:45"
+    );
     if (prevRows.length === 0) return empty;
     const last = prevRows[prevRows.length - 1];
     return {

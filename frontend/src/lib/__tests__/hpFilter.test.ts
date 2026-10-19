@@ -6,6 +6,7 @@ import {
   HP_LAMBDA_WEEKLY,
   HP_LAMBDA_DAILY,
   HP_LAMBDA_MONTHLY,
+  HP_LAMBDA_QUARTERLY,
   HP_LAMBDA_YEARLY,
   getHpLambdaForInterval,
 } from "../hpFilter";
@@ -15,6 +16,7 @@ describe("getHpLambdaForInterval", () => {
     expect(getHpLambdaForInterval("1D")).toBe(HP_LAMBDA_DAILY);
     expect(getHpLambdaForInterval("1W")).toBe(HP_LAMBDA_WEEKLY);
     expect(getHpLambdaForInterval("1M")).toBe(HP_LAMBDA_MONTHLY);
+    expect(getHpLambdaForInterval("1Q")).toBe(HP_LAMBDA_QUARTERLY);
     expect(getHpLambdaForInterval("1Y")).toBe(HP_LAMBDA_YEARLY);
     expect(getHpLambdaForInterval(undefined)).toBe(HP_LAMBDA_DAILY);
   });

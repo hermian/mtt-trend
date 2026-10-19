@@ -15,6 +15,9 @@ export const HP_LAMBDA_WEEKLY = 1_600;
 /** 월봉 평활화 계수 (Ravn-Uhlig 월간 표준) */
 export const HP_LAMBDA_MONTHLY = 14_400;
 
+/** 분기봉 평활화 계수 (Hodrick-Prescott 분기 표준) */
+export const HP_LAMBDA_QUARTERLY = 1_600;
+
 /** 연봉 평활화 계수 (Hodrick-Prescott 연간 표준) */
 export const HP_LAMBDA_YEARLY = 100;
 
@@ -27,6 +30,8 @@ export function getHpLambdaForInterval(interval?: string): number {
       return HP_LAMBDA_WEEKLY;
     case "1M":
       return HP_LAMBDA_MONTHLY;
+    case "1Q":
+      return HP_LAMBDA_QUARTERLY;
     case "1Y":
       return HP_LAMBDA_YEARLY;
     case "1D":

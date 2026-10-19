@@ -144,10 +144,11 @@ describe("AvwapChart Component", () => {
 
     expect(screen.getAllByText("KOSPI")[0]).toBeInTheDocument();
     expect(screen.getByText("KOSDAQ")).toBeInTheDocument();
-    expect(screen.getByText("일봉")).toBeInTheDocument();
-    expect(screen.getByText("주봉")).toBeInTheDocument();
-    expect(screen.getByText("월봉")).toBeInTheDocument();
-    expect(screen.getByText("년봉")).toBeInTheDocument();
+    expect(screen.getByText("D")).toBeInTheDocument();
+    expect(screen.getByText("W")).toBeInTheDocument();
+    expect(screen.getByText("M")).toBeInTheDocument();
+    expect(screen.getByText("Q")).toBeInTheDocument();
+    expect(screen.getByText("Y")).toBeInTheDocument();
     expect(screen.getByText("VWAP")).toBeInTheDocument();
     expect(screen.getByText("HVWAP(최고)")).toBeInTheDocument();
     expect(screen.getByText("LVWAP(최저)")).toBeInTheDocument();
@@ -192,10 +193,15 @@ describe("AvwapChart Component", () => {
 
     expect(useAvwapSpy).toHaveBeenCalledWith("kosdaq", "1D", null);
 
-    const weekBtn = screen.getByText("주봉");
+    const weekBtn = screen.getByText("W");
     fireEvent.click(weekBtn);
 
     expect(useAvwapSpy).toHaveBeenCalledWith("kosdaq", "1W", null);
+
+    const quarterBtn = screen.getByText("Q");
+    fireEvent.click(quarterBtn);
+
+    expect(useAvwapSpy).toHaveBeenCalledWith("kosdaq", "1Q", null);
   });
 
   it("allows searching and selecting a stock", () => {
@@ -1090,5 +1096,17 @@ describe("AvwapChart Component", () => {
     expect(screen.queryByText("52주 (기본)")).not.toBeInTheDocument();
     fireEvent.click(mddBtn);
     expect(mddBtn).not.toHaveClass("line-through");
+
+    // 5. ADX / PDI / MDI toggle from HUD (toggles all 3 simultaneously and panel)
+    expect(screen.getByText("ADX & DMI (14)")).toBeInTheDocument();
+    const adxBtn = screen.getByRole("button", { name: /ADX:/ });
+    expect(adxBtn).toBeInTheDocument();
+    expect(adxBtn).not.toHaveClass("line-through");
+    fireEvent.click(adxBtn);
+    expect(adxBtn).toHaveClass("line-through");
+    expect(screen.queryByText("ADX & DMI (14)")).not.toBeInTheDocument();
+    fireEvent.click(adxBtn);
+    expect(adxBtn).not.toHaveClass("line-through");
+    expect(screen.getByText("ADX & DMI (14)")).toBeInTheDocument();
   });
 });

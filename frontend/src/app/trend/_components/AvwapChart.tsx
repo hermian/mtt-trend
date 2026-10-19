@@ -37,6 +37,7 @@ import {
   type AtrMultipleResult,
   type AtrMultiplePoint,
 } from "@/lib/atrMultiple";
+import { calculateAdx, type AdxResult, type AdxPoint } from "@/lib/adx";
 import {
   calculateSupertrend,
   DEFAULT_SUPERTREND_CONFIG,
@@ -66,6 +67,8 @@ const MA_COLORS: Record<string, string> = {
   SMA_6: "#ef4444",
   SMA_12: "#3b82f6",
   SMA_24: "#10b981",
+  SMA_4: "#ef4444",
+  SMA_8: "#f97316",
   SMA_3: "#ef4444",
   SMA_5: "#3b82f6",
 };
@@ -109,7 +112,7 @@ export function AvwapChart() {
   const paramMarket = searchParams?.get("market") || null;
 
   const [market, setMarket] = useState<AvwapMarket>("kospi");
-  const [interval, setInterval] = useState<"1D" | "1W" | "1M" | "1Y">("1D");
+  const [interval, setInterval] = useState<"1D" | "1W" | "1M" | "1Q" | "1Y">("1D");
   const [symbol, setSymbol] = useState<string | null>(paramSymbol || null);
   const [priceScaleMode, setPriceScaleMode] = useState<"log" | "linear">("log");
   const [ddPeriod, setDdPeriod] = useState<"52w" | "3y" | "all">("52w");
@@ -254,6 +257,15 @@ export function AvwapChart() {
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_atr_m_enabled");
+        if (saved !== null) return JSON.parse(saved);
+      } catch {}
+    }
+    return true;
+  });
+  const [showAdx, setShowAdx] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_adx_enabled");
         if (saved !== null) return JSON.parse(saved);
       } catch {}
     }
@@ -734,6 +746,38 @@ export function AvwapChart() {
     return atrMMap.get(time) ?? null;
   }, [chartData?.points, atrMMap]);
 
+  // ADX (14) & PDI / MDI calculation
+  const adxResult = useMemo<AdxResult | null>(() => {
+    if (!chartData?.points || chartData.points.length === 0) return null;
+    const bars = chartData.points
+      .map((p) => {
+        const time = toChartTime(p.date);
+        const close = toFiniteNumber(p.close);
+        if (!time || close == null) return null;
+        const high = toFiniteNumber(p.high) ?? close;
+        const low = toFiniteNumber(p.low) ?? close;
+        return { time, high, low, close };
+      })
+      .filter((b): b is NonNullable<typeof b> => b !== null);
+    return calculateAdx(bars, { period: 14 });
+  }, [chartData?.points]);
+
+  const adxMap = useMemo(() => {
+    const map = new Map<string, AdxPoint>();
+    if (!adxResult) return map;
+    for (const p of adxResult.points) {
+      map.set(p.time, p);
+    }
+    return map;
+  }, [adxResult]);
+
+  const latestAdxInfo = useMemo(() => {
+    if (!chartData?.points || chartData.points.length === 0) return null;
+    const lastPt = chartData.points[chartData.points.length - 1];
+    const time = toChartTime(lastPt.date) || lastPt.date;
+    return adxMap.get(time) ?? null;
+  }, [chartData?.points, adxMap]);
+
   const [hoveredData, setHoveredData] = useState<{
     time: string;
     ohlc?: { open: number; high: number; low: number; close: number; volume: number; changePct?: number | null };
@@ -756,6 +800,7 @@ export function AvwapChart() {
     macd?: { macd: number; signal: number; histogram: number; color: string } | null;
     stoch?: { short: number; mid: number; long: number } | null;
     atrM?: AtrMultiplePoint | null;
+    adx?: AdxPoint | null;
     isDd?: boolean | null;
     ddCount?: number | null;
     ddLevel?: "normal" | "caution" | "danger" | null;
@@ -1365,6 +1410,46 @@ export function AvwapChart() {
           if (atrMPl) atrMPl.applyOptions({ axisLabelVisible: false });
         }
       }
+
+      // 8. ADX (14) & PDI / MDI Panel
+      if (showAdx) {
+        const timeStr = toChartTime(pt.date);
+        const adxInfo = timeStr ? adxMap.get(timeStr) : undefined;
+        const adxPl = plMap.get("adx_adx");
+        const pdiPl = plMap.get("adx_pdi");
+        const mdiPl = plMap.get("adx_mdi");
+
+        if (adxInfo) {
+          if (adxPl) {
+            adxPl.applyOptions({
+              price: adxInfo.adx,
+              color: "#fbbf24",
+              axisLabelVisible: true,
+              title: "",
+            });
+          }
+          if (pdiPl) {
+            pdiPl.applyOptions({
+              price: adxInfo.pdi,
+              color: "#22c55e",
+              axisLabelVisible: true,
+              title: "",
+            });
+          }
+          if (mdiPl) {
+            mdiPl.applyOptions({
+              price: adxInfo.mdi,
+              color: "#ef4444",
+              axisLabelVisible: true,
+              title: "",
+            });
+          }
+        } else {
+          if (adxPl) adxPl.applyOptions({ axisLabelVisible: false });
+          if (pdiPl) pdiPl.applyOptions({ axisLabelVisible: false });
+          if (mdiPl) mdiPl.applyOptions({ axisLabelVisible: false });
+        }
+      }
     };
 
     try {
@@ -1460,6 +1545,9 @@ export function AvwapChart() {
         ...(showAtrM
           ? [{ id: "atr_m", name: "ATR% Multiple from 50MA (ATR_M)", height: 110 }]
           : []),
+        ...(showAdx
+          ? [{ id: "adx", name: "ADX & DMI (ADX / +DI / -DI)", height: 110 }]
+          : []),
       ];
 
       panels.forEach((panel, index) => {
@@ -1482,7 +1570,7 @@ export function AvwapChart() {
             visible: index === panels.length - 1,
             borderColor: "#334155",
             rightOffset: 15,
-            barSpacing: interval === "1D" ? 6 : interval === "1W" ? 10 : interval === "1M" ? 14 : 20,
+            barSpacing: interval === "1D" ? 6 : interval === "1W" ? 10 : interval === "1M" ? 14 : interval === "1Q" ? 18 : 20,
           },
           rightPriceScale: {
             borderColor: "#334155",
@@ -1500,7 +1588,9 @@ export function AvwapChart() {
                         ? { top: 0.08, bottom: 0.08 }
                         : panel.id === "atr_m"
                           ? { top: 0.1, bottom: 0.1 }
-                          : { top: 0.05, bottom: 0.05 },
+                          : panel.id === "adx"
+                            ? { top: 0.08, bottom: 0.08 }
+                            : { top: 0.05, bottom: 0.05 },
             autoScale: true,
             minimumWidth: 95,
             mode: panel.id === "main"
@@ -2422,6 +2512,102 @@ export function AvwapChart() {
           crosshairPriceLinesRef.current.set("atr_m_hover", atrMHoverLine);
         }
 
+        // 8. Panel: ADX (14) & PDI / MDI
+        else if (panel.id === "adx") {
+          const adxFormat = {
+            type: "custom" as const,
+            formatter: (price: number) => price.toFixed(1),
+            minMove: 0.1,
+          };
+
+          // 1) ADX: Amber / Yellow Solid (lineWidth: 2)
+          const adxLineSeries = chart.addSeries(LineSeries, {
+            color: "#fbbf24",
+            lineWidth: 2,
+            lineStyle: LineStyle.Solid,
+            priceFormat: adxFormat,
+            priceLineVisible: false,
+            lastValueVisible: true,
+          });
+          activeSeries.push(adxLineSeries);
+
+          // 2) +DI (PDI): Green Solid (lineWidth: 2)
+          const pdiLineSeries = chart.addSeries(LineSeries, {
+            color: "#22c55e",
+            lineWidth: 2,
+            lineStyle: LineStyle.Solid,
+            priceFormat: adxFormat,
+            priceLineVisible: false,
+            lastValueVisible: true,
+          });
+          activeSeries.push(pdiLineSeries);
+
+          // 3) -DI (MDI): Red Solid (lineWidth: 2)
+          const mdiLineSeries = chart.addSeries(LineSeries, {
+            color: "#ef4444",
+            lineWidth: 2,
+            lineStyle: LineStyle.Solid,
+            priceFormat: adxFormat,
+            priceLineVisible: false,
+            lastValueVisible: true,
+          });
+          activeSeries.push(mdiLineSeries);
+
+          // Guide lines: 20 (추세 시작 기준선 Dotted), 25 (강한 추세 기준선 Dotted)
+          adxLineSeries.createPriceLine({
+            price: 25,
+            color: "rgba(251, 191, 36, 0.4)",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            lineVisible: true,
+            axisLabelVisible: false,
+            title: "",
+          });
+          adxLineSeries.createPriceLine({
+            price: 20,
+            color: "rgba(148, 163, 184, 0.3)",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            lineVisible: true,
+            axisLabelVisible: false,
+            title: "",
+          });
+
+          // Dynamic hover price lines on right price scale
+          const adxHoverLine = adxLineSeries.createPriceLine({
+            price: 0,
+            color: "#fbbf24",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            lineVisible: false,
+            axisLabelVisible: false,
+            title: "",
+          });
+          crosshairPriceLinesRef.current.set("adx_adx", adxHoverLine);
+
+          const pdiHoverLine = pdiLineSeries.createPriceLine({
+            price: 0,
+            color: "#22c55e",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            lineVisible: false,
+            axisLabelVisible: false,
+            title: "",
+          });
+          crosshairPriceLinesRef.current.set("adx_pdi", pdiHoverLine);
+
+          const mdiHoverLine = mdiLineSeries.createPriceLine({
+            price: 0,
+            color: "#ef4444",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            lineVisible: false,
+            axisLabelVisible: false,
+            title: "",
+          });
+          crosshairPriceLinesRef.current.set("adx_mdi", mdiHoverLine);
+        }
+
         seriesRef.current.set(panel.id, activeSeries);
 
         // TimeScale sync & dynamic vertical autoScale on scroll/pan
@@ -2476,6 +2662,7 @@ export function AvwapChart() {
           const macdInfo = matchedPoint ? macdMap.get(toChartTime(matchedPoint.date) || matchedPoint.date) : null;
           const stochInfo = matchedPoint ? stochMap.get(toChartTime(matchedPoint.date) || matchedPoint.date) : null;
           const atrMInfo = matchedPoint ? atrMMap.get(toChartTime(matchedPoint.date) || matchedPoint.date) : null;
+          const adxInfo = matchedPoint ? adxMap.get(toChartTime(matchedPoint.date) || matchedPoint.date) : null;
           if (matchedPoint) {
             updateCrosshairPriceLines(matchedPoint, prevPoint);
             setHoveredData({
@@ -2507,6 +2694,7 @@ export function AvwapChart() {
               macd: macdInfo || null,
               stoch: stochInfo || null,
               atrM: atrMInfo || null,
+              adx: adxInfo || null,
               isDd: matchedPoint.is_dd,
               ddCount: matchedPoint.dd_count,
               ddLevel: matchedPoint.dd_level,
@@ -2808,6 +2996,16 @@ export function AvwapChart() {
           }
         }
 
+        // 8. ADX (14) & PDI / MDI
+        if (showAdx && adxResult) {
+          const adxSeriesList = seriesRef.current.get("adx") || [];
+          if (adxSeriesList.length >= 3) {
+            adxSeriesList[0].setData(adxResult.adxSeries);
+            adxSeriesList[1].setData(adxResult.pdiSeries);
+            adxSeriesList[2].setData(adxResult.mdiSeries);
+          }
+        }
+
         // Initial visible range (show last 250 bars for 1D/1W, or all for 1M/1Y)
         const firstChart = chartsRef.current.values().next().value;
         if (firstChart) {
@@ -2829,7 +3027,7 @@ export function AvwapChart() {
     return () => {
       cleanup();
     };
-  }, [chartData, interval, market, symbol, isEokUnit, isMobile, showMdd, showVolume, showVixFix, showAmount, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult]);
+  }, [chartData, interval, market, symbol, isEokUnit, isMobile, showMdd, showVolume, showVixFix, showAmount, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult]);
 
   // Update dynamic visibility of optional lines without rebuilding charts
   useEffect(() => {
@@ -3080,6 +3278,7 @@ export function AvwapChart() {
     macd: latestMacdInfo,
     stoch: latestStochInfo,
     atrM: latestAtrMInfo,
+    adx: latestAdxInfo,
     isDd: latestPoint.is_dd,
     ddCount: latestPoint.dd_count,
     ddLevel: latestPoint.dd_level,
@@ -3362,10 +3561,11 @@ export function AvwapChart() {
           {/* Interval Toggle */}
           <div className="inline-flex rounded-lg bg-gray-800/80 p-1 border border-gray-700">
             {[
-              { id: "1D", label: "일봉" },
-              { id: "1W", label: "주봉" },
-              { id: "1M", label: "월봉" },
-              { id: "1Y", label: "년봉" },
+              { id: "1D", label: "D" },
+              { id: "1W", label: "W" },
+              { id: "1M", label: "M" },
+              { id: "1Q", label: "Q" },
+              { id: "1Y", label: "Y" },
             ].map((it) => (
               <button
                 key={it.id}
@@ -3543,6 +3743,25 @@ export function AvwapChart() {
             title="클릭하여 ATR_M (50일선 이격 대비 ATR 변동성 배수) 패널 표시 ON/OFF"
           >
             ATR_M
+          </button>
+          <button
+            onClick={() => {
+              setShowAdx((prev) => {
+                const next = !prev;
+                try {
+                  localStorage.setItem("mtt_adx_enabled", JSON.stringify(next));
+                } catch {}
+                return next;
+              });
+            }}
+            className={`px-2.5 py-1 rounded-md border font-semibold transition-all ${
+              showAdx
+                ? "bg-amber-500/20 text-amber-400 border-amber-500/40 shadow-sm"
+                : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300"
+            }`}
+            title="클릭하여 ADX & DMI (14) 패널 표시 ON/OFF"
+          >
+            ADX
           </button>
           {/* Supertrend Toggle & Settings Popover */}
           <div className="relative inline-flex items-center">
@@ -4321,6 +4540,36 @@ export function AvwapChart() {
                 </span>
               </button>
             )}
+
+            {/* ADX & DMI (+DI / -DI) */}
+            {activeDisplay.adx && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAdx((prev) => {
+                    const next = !prev;
+                    try {
+                      localStorage.setItem("mtt_adx_enabled", JSON.stringify(next));
+                    } catch {}
+                    return next;
+                  });
+                }}
+                title={`클릭하여 ADX/PDI/MDI 패널 ${showAdx ? "숨김" : "표시"} (3개 동시 토글)`}
+                className={`inline-flex items-center gap-1 transition-opacity cursor-pointer rounded px-0.5 hover:bg-slate-800/60 ${
+                  !showAdx ? "opacity-35 line-through" : "hover:opacity-80"
+                }`}
+              >
+                <span className={showAdx ? "text-amber-400 font-bold" : "text-gray-500 font-bold"}>
+                  ADX: {activeDisplay.adx.adx.toFixed(1)}
+                </span>
+                <span className={showAdx ? "text-emerald-400 font-semibold" : "text-gray-500 font-semibold"}>
+                  (+DI: {activeDisplay.adx.pdi.toFixed(1)})
+                </span>
+                <span className={showAdx ? "text-rose-400 font-semibold" : "text-gray-500 font-semibold"}>
+                  (-DI: {activeDisplay.adx.mdi.toFixed(1)})
+                </span>
+              </button>
+            )}
           </>
         )}
         </div>
@@ -4552,7 +4801,7 @@ export function AvwapChart() {
 
           {/* Panel 7: ATR% Multiple from 50MA (ATR_M) */}
           {showAtrM && (
-            <div className="w-full relative bg-[#090d16]">
+            <div className={`w-full relative bg-[#090d16] ${showAdx ? "border-b border-gray-800" : ""}`}>
               <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold text-gray-400 bg-gray-900/60 px-2 py-0.5 rounded border border-gray-800">
                 <span className="text-purple-400 font-bold">ATR_M (from 50MA)</span>
                 <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
@@ -4560,6 +4809,19 @@ export function AvwapChart() {
                 </span>
               </div>
               <div data-chart-id="atr_m" className="w-full" />
+            </div>
+          )}
+
+          {/* Panel 8: ADX & DMI (ADX / +DI / -DI) */}
+          {showAdx && (
+            <div className="w-full relative bg-[#090d16]">
+              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold text-gray-400 bg-gray-900/60 px-2 py-0.5 rounded border border-gray-800">
+                <span className="text-amber-400 font-bold">ADX & DMI (14)</span>
+                <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
+                  (노랑: ADX 추세강도, 초록: +DI 상승방향성, 빨강: -DI 하락방향성 / 20·25선)
+                </span>
+              </div>
+              <div data-chart-id="adx" className="w-full" />
             </div>
           )}
         </div>

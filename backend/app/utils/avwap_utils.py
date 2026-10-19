@@ -41,6 +41,12 @@ INTERVAL_CONFIGS: Dict[str, Dict[str, Any]] = {
         "bb_length": 15,
         "vwap_lookback": 12,
     },
+    "1Q": {
+        "ta_indicators": [("SMA_4", 4, "sma"), ("SMA_8", 8, "sma"), ("SMA_12", 12, "sma")],
+        "vol_ma_length": 4,
+        "bb_length": 8,
+        "vwap_lookback": 4,
+    },
     "1Y": {
         "ta_indicators": [("SMA_10", 10, "sma")],
         "vol_ma_length": 3,
@@ -59,6 +65,7 @@ PRESET_ANCHORS: Dict[str, Dict[str, List[str]]] = {
         ],
         "1W": ["2015-08-24", "2021-06-28", "2022-08-17", "2023-01-04", "2023-10-31"],
         "1M": ["2015-08-24", "2021-06-28", "2022-08-17", "2023-01-04", "2023-10-31"],
+        "1Q": ["2015-08-24", "2021-06-28", "2022-08-17", "2023-01-04", "2023-10-31"],
         "1Y": ["2015-08-24", "2021-06-28"],
     },
     "kosdaq": {
@@ -71,6 +78,7 @@ PRESET_ANCHORS: Dict[str, Dict[str, List[str]]] = {
         ],
         "1W": ["2015-08-24", "2021-06-28", "2022-08-17", "2023-01-04", "2024-01-09"],
         "1M": ["2015-08-24", "2021-06-28", "2022-08-17", "2023-01-04", "2024-01-09"],
+        "1Q": ["2015-08-24", "2021-06-28", "2022-08-17", "2023-01-04", "2024-01-09"],
         "1Y": ["2015-08-24", "2021-06-28"],
     },
     "sp500": {
@@ -80,6 +88,7 @@ PRESET_ANCHORS: Dict[str, Dict[str, List[str]]] = {
         ],
         "1W": ["2018-12-24", "2020-03-23", "2022-01-04", "2022-10-13", "2023-10-27", "2024-08-05", "2025-04-07"],
         "1M": ["2018-12-24", "2020-03-23", "2022-01-04", "2022-10-13", "2023-10-27", "2025-04-07"],
+        "1Q": ["2018-12-24", "2020-03-23", "2022-01-04", "2022-10-13", "2023-10-27", "2025-04-07"],
         "1Y": ["2020-03-23", "2022-01-04"],
     },
     "nasdaq100": {
@@ -89,6 +98,7 @@ PRESET_ANCHORS: Dict[str, Dict[str, List[str]]] = {
         ],
         "1W": ["2018-12-24", "2020-03-23", "2021-11-22", "2022-10-13", "2023-10-27", "2024-08-05", "2025-04-07"],
         "1M": ["2018-12-24", "2020-03-23", "2021-11-22", "2022-10-13", "2023-10-27", "2025-04-07"],
+        "1Q": ["2018-12-24", "2020-03-23", "2021-11-22", "2022-10-13", "2023-10-27", "2025-04-07"],
         "1Y": ["2020-03-23", "2021-11-22"],
     },
     "dow30": {
@@ -98,6 +108,7 @@ PRESET_ANCHORS: Dict[str, Dict[str, List[str]]] = {
         ],
         "1W": ["2018-12-24", "2020-03-23", "2022-01-05", "2022-10-13", "2023-10-27", "2024-08-05", "2025-04-07"],
         "1M": ["2018-12-24", "2020-03-23", "2022-01-05", "2022-10-13", "2023-10-27", "2025-04-07"],
+        "1Q": ["2018-12-24", "2020-03-23", "2022-01-05", "2022-10-13", "2023-10-27", "2025-04-07"],
         "1Y": ["2020-03-23", "2022-01-05"],
     },
     "sox": {
@@ -107,6 +118,7 @@ PRESET_ANCHORS: Dict[str, Dict[str, List[str]]] = {
         ],
         "1W": ["2018-12-24", "2020-03-23", "2022-01-04", "2022-10-13", "2023-10-27", "2024-08-05", "2025-04-07"],
         "1M": ["2018-12-24", "2020-03-23", "2022-01-04", "2022-10-13", "2023-10-27", "2025-04-07"],
+        "1Q": ["2018-12-24", "2020-03-23", "2022-01-04", "2022-10-13", "2023-10-27", "2025-04-07"],
         "1Y": ["2020-03-23", "2022-01-04"],
     },
 }
@@ -758,6 +770,15 @@ def load_avwap_chart_data(
                 "Volume": "sum",
                 "Amount": "sum",
             }).dropna(subset=["Close"])
+        elif interval_key == "1Q":
+            df = df_raw[["Open", "High", "Low", "Close", "Volume", "Amount"]].resample("QS").agg({
+                "Open": "first",
+                "High": "max",
+                "Low": "min",
+                "Close": "last",
+                "Volume": "sum",
+                "Amount": "sum",
+            }).dropna(subset=["Close"])
         elif interval_key == "1Y":
             df = df_raw[["Open", "High", "Low", "Close", "Volume", "Amount"]].resample("YS").agg({
                 "Open": "first",
@@ -792,7 +813,7 @@ def load_avwap_chart_data(
         amount_unit = INDEX_AMOUNT_UNITS.get(market_key, "조원")
         amount_divisor = 1e8 if amount_unit == "억$" else (1e6 if amount_unit == "백만$" else 1e12)
         amount_series = df["Amount"] / amount_divisor
-        amt_ma_len = 50 if interval_key == "1D" else 10 if interval_key == "1W" else 12 if interval_key == "1M" else 3
+        amt_ma_len = 50 if interval_key == "1D" else 10 if interval_key == "1W" else 12 if interval_key == "1M" else 4 if interval_key == "1Q" else 3
         amount_sma50_series = amount_series.rolling(window=amt_ma_len, min_periods=1).mean()
 
         # 4. BB Upper (75 for 1D, 15 for 1W/1M)
@@ -1404,6 +1425,15 @@ def _compute_asset_avwap_chart(
             "Volume": "sum",
             "Amount": "sum",
         }).dropna(subset=["Close"])
+    elif interval_key == "1Q":
+        df = raw_df[["Open", "High", "Low", "Close", "Volume", "Amount"]].resample("QS").agg({
+            "Open": "first",
+            "High": "max",
+            "Low": "min",
+            "Close": "last",
+            "Volume": "sum",
+            "Amount": "sum",
+        }).dropna(subset=["Close"])
     elif interval_key == "1Y":
         df = raw_df[["Open", "High", "Low", "Close", "Volume", "Amount"]].resample("YS").agg({
             "Open": "first",
@@ -1435,7 +1465,7 @@ def _compute_asset_avwap_chart(
     vol_ma_series = df["Volume"].rolling(window=vol_ma_len, min_periods=1).mean()
 
     amount_series = df["Amount"] / amount_divisor
-    amt_ma_len = 50 if interval_key == "1D" else 10 if interval_key == "1W" else 12 if interval_key == "1M" else 3
+    amt_ma_len = 50 if interval_key == "1D" else 10 if interval_key == "1W" else 12 if interval_key == "1M" else 4 if interval_key == "1Q" else 3
     amount_sma50_series = amount_series.rolling(window=amt_ma_len, min_periods=1).mean()
 
     # 4. BB Upper

@@ -88,8 +88,20 @@ def test_avwap_kospi_1y():
     assert "SMA_5" not in last_pt["ma"]
 
 
+def test_avwap_kospi_1q():
+    response = client.get("/api/charts/avwap?market=kospi&interval=1Q")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["interval"] == "1Q"
+    assert len(data["points"]) > 0
+    last_pt = data["points"][-1]
+    assert "SMA_4" in last_pt["ma"]
+    assert "SMA_8" in last_pt["ma"]
+    assert "SMA_12" in last_pt["ma"]
+
+
 def test_avwap_kosdaq():
-    for interval in ["1D", "1W", "1M", "1Y"]:
+    for interval in ["1D", "1W", "1M", "1Q", "1Y"]:
         response = client.get(f"/api/charts/avwap?market=kosdaq&interval={interval}")
         assert response.status_code == 200
         data = response.json()
@@ -189,7 +201,7 @@ def test_avwap_etf_by_code_and_name():
 
 def test_avwap_us_indices():
     for market in ["sp500", "nasdaq100", "dow", "sox"]:
-        for interval in ["1D", "1W", "1M", "1Y"]:
+        for interval in ["1D", "1W", "1M", "1Q", "1Y"]:
             res = client.get(f"/api/charts/avwap?market={market}&interval={interval}")
             assert res.status_code == 200
             data = res.json()
@@ -327,7 +339,7 @@ def test_us_stock_search_and_avwap():
     assert any(item["code"] == "AAPL" for item in data_ko)
 
     # 2. AVWAP chart data for AAPL across intervals
-    for interval in ["1D", "1W", "1M", "1Y"]:
+    for interval in ["1D", "1W", "1M", "1Q", "1Y"]:
         res = client.get(f"/api/charts/avwap?symbol=AAPL&interval={interval}")
         assert res.status_code == 200
         data = res.json()
@@ -363,7 +375,7 @@ def test_us_etf_search_and_avwap():
     assert any(item["market"] == "US_ETF" for item in data_qqq)
 
     # 2. AVWAP chart data for QQQ across intervals
-    for interval in ["1D", "1W", "1M", "1Y"]:
+    for interval in ["1D", "1W", "1M", "1Q", "1Y"]:
         res = client.get(f"/api/charts/avwap?market=etf&symbol=QQQ&interval={interval}")
         assert res.status_code == 200
         data = res.json()

@@ -1255,7 +1255,7 @@ export function AvwapChart() {
       }
 
       // 3. Volume & Vol MA
-      const isUpBar = prevPt ? pt.close >= prevPt.close : (pt.open != null ? pt.close >= pt.open : true);
+      const isUpBar = pt.open != null ? pt.close >= pt.open : true;
       const volPl = plMap.get("vol");
       if (volPl) {
         if (showLinesRef.current.volume && pt.volume != null && Number.isFinite(pt.volume)) {
@@ -2928,10 +2928,10 @@ export function AvwapChart() {
           const vixS = volSeriesList[2];
 
           const volData = pts
-            .map((p, i) => {
+            .map((p) => {
               const time = toChartTime(p.date);
               if (!time) return null;
-              const isUp = i === 0 || p.close >= pts[i - 1].close;
+              const isUp = p.open != null ? p.close >= p.open : true;
               return {
                 time,
                 value: p.volume,
@@ -2952,10 +2952,10 @@ export function AvwapChart() {
           const amtSmaS = amtSeriesList[1];
 
           const amtData = pts
-            .map((p, i) => {
+            .map((p) => {
               const time = toChartTime(p.date);
               if (!time || p.amount == null) return null;
-              const isUp = i === 0 || p.close >= pts[i - 1].close;
+              const isUp = p.open != null ? p.close >= p.open : true;
               return {
                 time,
                 value: p.amount,
@@ -3176,10 +3176,10 @@ export function AvwapChart() {
       if (volSeriesList.length >= 3) {
         if (volSeriesList[0]) {
           const volData = chartData.points
-            .map((p, i) => {
+            .map((p) => {
               const time = toChartTime(p.date);
               if (!time) return null;
-              const isUp = i === 0 || p.close >= chartData.points[i - 1].close;
+              const isUp = p.open != null ? p.close >= p.open : true;
               return {
                 time,
                 value: p.volume,

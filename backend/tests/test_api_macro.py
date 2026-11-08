@@ -99,6 +99,21 @@ def temp_macro_db(monkeypatch):
             PRIMARY KEY (date)
         )
     """)
+    cursor.execute("""
+        CREATE TABLE us_forward_ep (
+            date TEXT NOT NULL,
+            sp500_forward_pe REAL,
+            sp500_forward_eps REAL,
+            sp500_price REAL,
+            sp500_ey REAL,
+            ndx_forward_pe REAL,
+            ndx_ey REAL,
+            dgs10 REAL,
+            risk_premium_pp REAL,
+            source TEXT,
+            PRIMARY KEY (date)
+        )
+    """)
     
     # Mock data 추가
     cursor.executemany("""
@@ -180,6 +195,16 @@ def temp_macro_db(monkeypatch):
         ("2026-06-24", 120_000_000, 50_000_000, 110_000_000, 1_200_000, 12_000, 1.0),
         ("2026-06-25", 121_000_000, 51_000_000, 111_000_000, 1_250_000, 25_000, 2.0),
         ("2026-06-26", 122_000_000, 52_000_000, 112_000_000, 1_300_000, 50_000, 4.0),
+    ])
+
+    # us_forward_ep (주간 발표 → 조회 시 일별 ffill)
+    cursor.executemany("""
+        INSERT INTO us_forward_ep
+        (date, sp500_forward_pe, sp500_forward_eps, sp500_price, sp500_ey, ndx_forward_pe, ndx_ey, dgs10, risk_premium_pp, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, [
+        ("2026-06-20", 18.0, 400.0, 7200.0, 5.55, 19.0, 5.26, 4.80, 0.75, "FactSet"),
+        ("2026-06-26", 17.7, 415.82, 7353.73, 5.65, 18.5, 5.41, 4.86, 0.79, "FactSet"),
     ])
     
     cursor.executemany("""
@@ -336,13 +361,23 @@ def test_get_macro_chart_data(temp_macro_db):
     # 6/1 발표 → 참조월 5/1; 6월 차트에는 48.5 (7월치 55.6은 아직 미적용)
     assert pt["ism_pmi"] == 48.5
     # 신용잔고: 백만원 → 조원, 시총(원) 대비 %
+    assert pt["credit_total"] == 26.0    # 26,000,000백만원 = 26조원
     assert pt["credit_kospi"] == 20.0    # 20,000,000백만원 = 20조원
     assert pt["credit_kosdaq"] == 6.0
+    assert pt["credit_total_pct"] == pytest.approx(100.0 * 26e12 / 2.4e15)
     assert pt["credit_kospi_pct"] == 1.0   # 2e13원 / 2e15원 × 100
     assert pt["credit_kosdaq_pct"] == 1.5  # 6e12원 / 4e14원 × 100
     # 반대매매: 백만원 → 억원
     assert pt["forced_sell"] == 120.0
     assert pt["forced_sell_ratio"] == 1.0
+    # us_forward_ep: 6/20 seed → ffill onto 6/24
+    assert pt["sp500_ey"] == 5.55
+    assert pt["sp500_forward_pe"] == 18.0
+    assert pt["sp500_forward_eps"] == 400.0
+    assert pt["ndx_ey"] == 5.26
+    assert pt["ndx_forward_pe"] == 19.0
+    assert pt["fwd_dgs10"] == 4.80
+    assert pt["risk_premium_pp"] == 0.75
 
     # DFF 관측 없는 날도 직전값 유지
     assert data["data"][1]["fed_funds"] == 4.33
@@ -358,9 +393,19 @@ def test_get_macro_chart_data(temp_macro_db):
     assert data["data"][1]["wti"] != data["data"][1]["wti_fred"]
     assert data["data"][1]["brent"] != data["data"][1]["brent_fred"]
     # 신용잔고 %: 6/26은 시총 증가(2.5e15) 반영 → 20.8조/2500조 = 0.832%
+    assert data["data"][2]["credit_total"] == 27.0
     assert data["data"][2]["credit_kospi"] == 20.8
+    assert data["data"][2]["credit_total_pct"] == pytest.approx(100.0 * 27e12 / 2.9e15)
     assert data["data"][2]["credit_kospi_pct"] == pytest.approx(0.832)
     assert data["data"][2]["forced_sell"] == 500.0
+    # us_forward_ep: 6/26 업데이트 반영
+    assert data["data"][2]["sp500_ey"] == 5.65
+    assert data["data"][2]["sp500_forward_pe"] == 17.7
+    assert data["data"][2]["sp500_forward_eps"] == 415.82
+    assert data["data"][2]["ndx_ey"] == 5.41
+    assert data["data"][2]["ndx_forward_pe"] == 18.5
+    assert data["data"][2]["fwd_dgs10"] == 4.86
+    assert data["data"][2]["risk_premium_pp"] == 0.79
     
     # 날짜 필터 테스트
     response_filtered = client.get("/api/charts/macro?start_date=2026-06-25&end_date=2026-06-25")

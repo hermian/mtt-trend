@@ -175,10 +175,14 @@ export interface MacroDataPoint {
   export_avg?: number;
   /** ISM 제조업 PMI — Investing(월간), API ffill */
   ism_pmi?: number;
+  /** 전체(코스피+코스닥) 신용잔고 (조원) — KOFIA */
+  credit_total?: number;
   /** KOSPI 신용잔고 (조원) — KOFIA */
   credit_kospi?: number;
   /** KOSDAQ 신용잔고 (조원) — KOFIA */
   credit_kosdaq?: number;
+  /** 전체(코스피+코스닥) 신용잔고/시가총액 (%) */
+  credit_total_pct?: number;
   /** KOSPI 신용잔고/시가총액 (%) */
   credit_kospi_pct?: number;
   /** KOSDAQ 신용잔고/시가총액 (%) */
@@ -187,6 +191,20 @@ export interface MacroDataPoint {
   forced_sell?: number;
   /** 미수금 대비 반대매매 비중 (%) */
   forced_sell_ratio?: number;
+  /** S&P 500 선행 이익수익률 (1/PER, %) — FactSet 주간 */
+  sp500_ey?: number;
+  /** S&P 500 선행 PER (배) — FactSet 주간 */
+  sp500_forward_pe?: number;
+  /** S&P 500 선행 EPS ($) — FactSet 주간 */
+  sp500_forward_eps?: number;
+  /** 나스닥 100 선행 이익수익률 (%) — dollarliquidity 주간 */
+  ndx_ey?: number;
+  /** 나스닥 100 선행 PER (배) — dollarliquidity 주간 */
+  ndx_forward_pe?: number;
+  /** 미 국채 10년물 금리 (주간 밸류에이션 매칭, %) — 미 재무부 */
+  fwd_dgs10?: number;
+  /** 주식 위험프리미엄 (S&P 선행 EY - 국채 10년, %p) */
+  risk_premium_pp?: number;
 }
 
 export interface MacroDataResponse {

@@ -336,9 +336,11 @@ def get_macro_chart_data(
       wage_growth fred_macro(CES0500000003) — 미국 시간당 평균임금 YoY (%), 월간 발표, 조회 시 ffill
       eci        fred_macro(ECIALLCIV) — 미국 고용비용지수 ECI YoY (%), 분기 발표, 조회 시 ffill
       us_10y_breakeven fred_macro(T10YIE) — 10년물 인플레이션 기대치 (%), 조회 시 ffill
-      credit_kospi / credit_kosdaq          kofia_credit_loan — 신용잔고 (조원)
-      credit_kospi_pct / credit_kosdaq_pct  신용잔고 ÷ index_ohlcv.marcap (%)
+      credit_total / credit_kospi / credit_kosdaq   kofia_credit_loan — 신용잔고 (조원)
+      credit_total_pct / credit_kospi_pct / credit_kosdaq_pct  신용잔고 ÷ index_ohlcv.marcap (%)
       forced_sell / forced_sell_ratio       kofia_stock_money — 미수금 반대매매 (억원, %)
+      sp500_ey / sp500_forward_pe / sp500_forward_eps / ndx_ey / ndx_forward_pe / fwd_dgs10 / risk_premium_pp
+                                            us_forward_ep — 미국 선행 이익수익률 & 밸류에이션 (주간, 조회 시 ffill)
     """
     db_path = os.path.expanduser("~/.cache/db/macro.db")
     if not os.path.exists(db_path):
@@ -401,6 +403,7 @@ def get_macro_chart_data(
         "gold":      ("index_ohlcv",        "close",       "index_name = 'gold'"),
         "silver":    ("index_ohlcv",        "close",       "index_name = 'silver'"),
         # KOFIA 신용잔고(백만원 원본) + 미수금 반대매매. '_' 접두 키는 파생 계산용 내부 시리즈.
+        "credit_total":  ("kofia_credit_loan",  "total",             None),
         "credit_kospi":  ("kofia_credit_loan",  "kospi",             None),
         "credit_kosdaq": ("kofia_credit_loan",  "kosdaq",            None),
         "forced_sell":   ("kofia_stock_money",  "forced_sell",       None),
@@ -434,6 +437,13 @@ def get_macro_chart_data(
     # 테이블 기반 희소 시계열 ffill (table, column)
     ffill_tables = {
         "export_avg": ("kr_export_avg", "export_avg"),
+        "sp500_ey": ("us_forward_ep", "sp500_ey"),
+        "sp500_forward_pe": ("us_forward_ep", "sp500_forward_pe"),
+        "sp500_forward_eps": ("us_forward_ep", "sp500_forward_eps"),
+        "ndx_ey": ("us_forward_ep", "ndx_ey"),
+        "ndx_forward_pe": ("us_forward_ep", "ndx_forward_pe"),
+        "fwd_dgs10": ("us_forward_ep", "dgs10"),
+        "risk_premium_pp": ("us_forward_ep", "risk_premium_pp"),
     }
 
     merged: dict = {}
@@ -601,6 +611,19 @@ def get_macro_chart_data(
     # 표시 단위 변환 (신용잔고 백만원→조원, 반대매매 백만원→억원)
     _MILLION_KRW = 1_000_000
     for p in merged.values():
+        c_tot = p.get("credit_total")
+        if c_tot is None:
+            c_kp = p.get("credit_kospi")
+            c_kd = p.get("credit_kosdaq")
+            if c_kp is not None or c_kd is not None:
+                c_tot = (c_kp or 0) + (c_kd or 0)
+                p["credit_total"] = c_tot
+
+        kospi_m = p.get("_kospi_marcap")
+        kosdaq_m = p.get("_kosdaq_marcap")
+        if c_tot is not None and kospi_m and kosdaq_m:
+            p["credit_total_pct"] = 100.0 * c_tot * _MILLION_KRW / (kospi_m + kosdaq_m)
+
         for credit_key, marcap_key, pct_key in (
             ("credit_kospi", "_kospi_marcap", "credit_kospi_pct"),
             ("credit_kosdaq", "_kosdaq_marcap", "credit_kosdaq_pct"),
@@ -611,6 +634,10 @@ def get_macro_chart_data(
                 p[pct_key] = 100.0 * credit * _MILLION_KRW / marcap
             if credit is not None:
                 p[credit_key] = credit / 1_000_000  # 백만원 → 조원
+
+        if p.get("credit_total") is not None:
+            p["credit_total"] = p["credit_total"] / 1_000_000  # 백만원 → 조원
+
         if p.get("forced_sell") is not None:
             p["forced_sell"] = p["forced_sell"] / 100.0  # 백만원 → 억원
 
@@ -668,12 +695,21 @@ def get_macro_chart_data(
             eci=p.get("eci"),
             export_avg=p.get("export_avg"),
             ism_pmi=p.get("ism_pmi"),
+            credit_total=p.get("credit_total"),
             credit_kospi=p.get("credit_kospi"),
             credit_kosdaq=p.get("credit_kosdaq"),
+            credit_total_pct=p.get("credit_total_pct"),
             credit_kospi_pct=p.get("credit_kospi_pct"),
             credit_kosdaq_pct=p.get("credit_kosdaq_pct"),
             forced_sell=p.get("forced_sell"),
             forced_sell_ratio=p.get("forced_sell_ratio"),
+            sp500_ey=p.get("sp500_ey"),
+            sp500_forward_pe=p.get("sp500_forward_pe"),
+            sp500_forward_eps=p.get("sp500_forward_eps"),
+            ndx_ey=p.get("ndx_ey"),
+            ndx_forward_pe=p.get("ndx_forward_pe"),
+            fwd_dgs10=p.get("fwd_dgs10"),
+            risk_premium_pp=p.get("risk_premium_pp"),
         )
         for d, p in sorted(merged.items())
     ]

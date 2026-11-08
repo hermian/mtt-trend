@@ -29,10 +29,11 @@ const INDEX_HP_IDS = new Set(["sp500", "nasdaq100", "dow30", "kospi", "sox"]);
 const ISM_EXPAND_COLOR = "#a855f7";
 const ISM_CONTRACT_COLOR = "#f43f5e";
 
-export type CategoryKey = "all" | "indices" | "rates" | "fx" | "commodities" | "economy" | "sentiment";
+export type CategoryKey = "all" | "valuation" | "indices" | "rates" | "fx" | "commodities" | "economy" | "sentiment";
 
 export const CATEGORIES: { key: CategoryKey; label: string }[] = [
   { key: "all", label: "전체" },
+  { key: "valuation", label: "밸류에이션" },
   { key: "indices", label: "주가지수" },
   { key: "rates", label: "금리/채권" },
   { key: "fx", label: "환율" },
@@ -98,12 +99,22 @@ const INDICATOR_CATEGORIES: Record<string, CategoryKey> = {
   move: "sentiment",
   vxsmh: "sentiment",
   vxn: "sentiment",
+  credit_total: "sentiment",
   credit_kospi: "sentiment",
   credit_kosdaq: "sentiment",
+  credit_total_pct: "sentiment",
   credit_kospi_pct: "sentiment",
   credit_kosdaq_pct: "sentiment",
   forced_sell: "sentiment",
   forced_sell_ratio: "sentiment",
+
+  sp500_ey: "valuation",
+  sp500_forward_pe: "valuation",
+  sp500_forward_eps: "valuation",
+  ndx_ey: "valuation",
+  ndx_forward_pe: "valuation",
+  fwd_dgs10: "valuation",
+  risk_premium_pp: "valuation",
 };
 
 interface MacroChartProps {
@@ -122,6 +133,8 @@ interface IndicatorDef {
   raw: (v: number) => string;
   /** 지표 보충 설명/안내 (툴팁 및 범례용) */
   desc?: string;
+  /** 같은 축을 공유할 그룹 (예: yield_pct는 동일한 % 우측 눈금자 공유) */
+  scaleGroup?: string;
 }
 
 const INDICATORS: IndicatorDef[] = [
@@ -151,8 +164,10 @@ const INDICATORS: IndicatorDef[] = [
   { id: "vix", label: "VIX", color: "#a78bfa", raw: (v) => `VIX ${v.toFixed(1)}`, desc: "S&P 500 변동성 지수 (월가 공포 지수)" },
   { id: "vkospi", label: "VKOSPI", color: "#2dd4bf", raw: (v) => `VKOSPI ${v.toFixed(1)}`, desc: "코스피 200 변동성 지수 (한국 공포 지수)" },
   { id: "pcr", label: "PCR", color: "#fb923c", raw: (v) => `PCR ${v.toFixed(2)}`, desc: "풋/콜 비율 (Put/Call Ratio, 옵션 시장 심리)" },
+  { id: "credit_total", label: "신용 합산", color: "#a855f7", raw: (v) => `총신용 ${v.toFixed(1)}조`, desc: "전체(코스피+코스닥) 신용융자 잔고 (조원)" },
   { id: "credit_kospi", label: "신용 KP", color: "#e879f9", raw: (v) => `KP신용 ${v.toFixed(1)}조`, desc: "코스피 신용융자 잔고 (조원, 레버리지 지표)" },
   { id: "credit_kosdaq", label: "신용 KQ", color: "#c026d3", raw: (v) => `KQ신용 ${v.toFixed(1)}조`, desc: "코스닥 신용융자 잔고 (조원, 중소형주 레버리지)" },
+  { id: "credit_total_pct", label: "신용/시총", color: "#14b8a6", raw: (v) => `신용/시총 ${v.toFixed(2)}%`, desc: "전체(코스피+코스닥) 시가총액 대비 신용융자 잔고 비율 (%)" },
   { id: "credit_kospi_pct", label: "신용/시총 KP", color: "#10b981", raw: (v) => `KP신용 ${v.toFixed(2)}%`, desc: "코스피 시가총액 대비 신용융자 잔고 비율 (%)" },
   { id: "credit_kosdaq_pct", label: "신용/시총 KQ", color: "#84cc16", raw: (v) => `KQ신용 ${v.toFixed(2)}%`, desc: "코스닥 시가총액 대비 신용융자 잔고 비율 (%)" },
   { id: "forced_sell", label: "반대매매", color: "#ef4444", raw: (v) => `반대 ${v.toFixed(0)}억`, desc: "위탁매매 미수금 반대매매 금액 (억원, 일별 강제청산)" },
@@ -160,14 +175,21 @@ const INDICATORS: IndicatorDef[] = [
   { id: "move", label: "MOVE", color: "#f472b6", raw: (v) => `MOVE ${v.toFixed(0)}`, desc: "미국 국채 변동성 지수 (채권시장 공포 지수)" },
   { id: "vxsmh", label: "VXSMH", color: "#d946ef", raw: (v) => `VXSMH ${v.toFixed(1)}`, desc: "반도체 ETF(SMH) 변동성 지수" },
   { id: "vxn", label: "VXN", color: "#38bdf8", raw: (v) => `VXN ${v.toFixed(1)}`, desc: "나스닥 100 변동성 지수" },
-  { id: "us_2y", label: "US 2Y", color: "#60a5fa", raw: (v) => `2Y ${v.toFixed(2)}%`, desc: "미국 국채 2년물 금리 (단기 통화정책 기대 반영)" },
-  { id: "us_10y", label: "US 10Y", color: "#818cf8", raw: (v) => `10Y ${v.toFixed(2)}%`, desc: "미국 국채 10년물 금리 (글로벌 벤치마크 장기금리)" },
+  { id: "us_2y", label: "US 2Y", color: "#60a5fa", scaleGroup: "yield_pct", raw: (v) => `2Y ${v.toFixed(2)}%`, desc: "미국 국채 2년물 금리 (단기 통화정책 기대 반영)" },
+  { id: "us_10y", label: "US 10Y", color: "#818cf8", scaleGroup: "yield_pct", raw: (v) => `10Y ${v.toFixed(2)}%`, desc: "미국 국채 10년물 금리 (글로벌 벤치마크 장기금리)" },
   { id: "us_10y_breakeven", label: "10Y 기대인플레", color: "#ec4899", raw: (v) => `10Y BEI ${v.toFixed(2)}%`, desc: "미국 10년 기대인플레이션율 (TIPS 스프레드, %)" },
-  { id: "us_30y", label: "US 30Y", color: "#a5b4fc", raw: (v) => `30Y ${v.toFixed(2)}%`, desc: "미국 국채 30년물 금리 (초장기 국채)" },
+  { id: "us_30y", label: "US 30Y", color: "#a5b4fc", scaleGroup: "yield_pct", raw: (v) => `30Y ${v.toFixed(2)}%`, desc: "미국 국채 30년물 금리 (초장기 국채)" },
   { id: "us_spread", label: "US 2-10", color: "#4ade80", raw: (v) => `2-10 ${v.toFixed(2)}%`, desc: "미국 국채 장단기 금리차 (10년물 - 2년물 스프레드, 경기침체 선행)" },
-  { id: "kr_10y", label: "KR 10Y", color: "#fbbf24", raw: (v) => `KR10 ${v.toFixed(2)}%`, desc: "한국 국채 10년물 금리 (%)" },
-  { id: "fed_funds", label: "Fed Funds", color: "#67e8f9", raw: (v) => `FF ${v.toFixed(2)}%`, desc: "미국 연방기금 실효금리 (Fed 기준금리, %)" },
-  { id: "bok_base", label: "BOK Base", color: "#fb7185", raw: (v) => `BOK ${v.toFixed(2)}%`, desc: "한국은행 기준금리 (%)" },
+  { id: "kr_10y", label: "KR 10Y", color: "#fbbf24", scaleGroup: "yield_pct", raw: (v) => `KR10 ${v.toFixed(2)}%`, desc: "한국 국채 10년물 금리 (%)" },
+  { id: "fed_funds", label: "Fed Funds", color: "#67e8f9", scaleGroup: "yield_pct", raw: (v) => `FF ${v.toFixed(2)}%`, desc: "미국 연방기금 실효금리 (Fed 기준금리, %)" },
+  { id: "bok_base", label: "BOK Base", color: "#fb7185", scaleGroup: "yield_pct", raw: (v) => `BOK ${v.toFixed(2)}%`, desc: "한국은행 기준금리 (%)" },
+  { id: "sp500_ey", label: "S&P 선행 EY", color: "#3b82f6", scaleGroup: "yield_pct", raw: (v) => `S&P EY ${v.toFixed(2)}%`, desc: "S&P 500 12M 선행 이익수익률 (1/PER, FactSet 주간)" },
+  { id: "fwd_dgs10", label: "미 국채 10년 (주간)", color: "#ef4444", scaleGroup: "yield_pct", raw: (v) => `10Y(주간) ${v.toFixed(2)}%`, desc: "미 국채 10년물 금리 (선행 EP 주간 매칭, %)" },
+  { id: "ndx_ey", label: "나스닥 선행 EY", color: "#10b981", scaleGroup: "yield_pct", raw: (v) => `NDX EY ${v.toFixed(2)}%`, desc: "나스닥 100 선행 이익수익률 (dollarliquidity 주간, %)" },
+  { id: "risk_premium_pp", label: "위험 프리미엄", color: "#f59e0b", raw: (v) => `ERP ${v.toFixed(2)}%p`, desc: "주식 위험프리미엄 (S&P 500 선행 EY - 미 국채 10년물, %p)" },
+  { id: "sp500_forward_pe", label: "S&P 선행 PER", color: "#a855f7", raw: (v) => `S&P Fwd PER ${v.toFixed(1)}배`, desc: "S&P 500 12M 선행 PER (FactSet 주간)" },
+  { id: "sp500_forward_eps", label: "S&P 선행 EPS", color: "#06b6d4", raw: (v) => `S&P Fwd EPS $${v.toFixed(2)}`, desc: "S&P 500 12M 선행 EPS ($)" },
+  { id: "ndx_forward_pe", label: "나스닥 선행 PER", color: "#14b8a6", raw: (v) => `NDX Fwd PER ${v.toFixed(1)}배`, desc: "나스닥 100 선행 PER (dollarliquidity 주간)" },
   { id: "wti", label: "WTI", color: "#f97316", raw: (v) => `WTI $${v.toFixed(2)}`, desc: "WTI 원유 선물 가격 (배럴당 달러)" },
   { id: "brent", label: "Brent", color: "#ea580c", raw: (v) => `Brent $${v.toFixed(2)}`, desc: "브렌트유 선물 가격 (배럴당 달러)" },
   { id: "wti_fred", label: "WTI (FRED)", color: "#fdba74", raw: (v) => `WTI-F $${v.toFixed(2)}`, desc: "WTI 현물 가격 (FRED DCOILWTICO, 배럴당 달러)" },
@@ -326,13 +348,30 @@ function applySeriesData(
   normalized: boolean,
   hpEnabled: boolean,
   timeframe: Timeframe = "daily",
+  anchorTime?: string,
 ): TimePoint[] | undefined {
   const fullRaw = buildSeries(ind.id, fullPts);
   const useHistogram = !!ind.histogram && !normalized;
   // Histogram은 일별 ffill을 그대로 그려 인접 bar가 월 단위 블록으로 보이게 함.
   // (월 1포인트만 쓰면 일봉 축에서 bar가 하루 폭으로 너무 얇음)
   const displayRaw = sliceFrom(fullRaw, displayStart);
-  const base = normalized && displayRaw.length ? displayRaw[0].value : undefined;
+  let base: number | undefined;
+  if (normalized && displayRaw.length) {
+    if (anchorTime) {
+      let candidate = displayRaw.find((p) => p.time === anchorTime);
+      if (!candidate) {
+        for (let i = displayRaw.length - 1; i >= 0; i--) {
+          if (displayRaw[i].time <= anchorTime) {
+            candidate = displayRaw[i];
+            break;
+          }
+        }
+      }
+      base = candidate?.value ?? displayRaw[0].value;
+    } else {
+      base = displayRaw[0].value;
+    }
+  }
 
   if (useHistogram) {
     series.main.setData(toIsmHistogramData(displayRaw) as any);
@@ -435,6 +474,8 @@ interface HoveredData {
   values: Record<string, LegendValue>;
   /** HP 이탈도 (지수/추세×100), 키는 지표 id */
   hpDev?: Record<string, number>;
+  /** 현재 호버 시점의 원본 데이터 포인트 */
+  point?: FakePoint;
 }
 
 export const MacroChart: React.FC<MacroChartProps> = () => {
@@ -462,6 +503,10 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
   /** 호버 범례용 HP 이탈도 캐시 (차트 재생성·데이터 갱신 시 갱신) */
   const hpDevCacheRef = useRef<Map<string, Map<string, number>>>(new Map());
   const displayStartRef = useRef<string | undefined>(undefined);
+  const anchorRef = useRef<string | null>(null);
+  const applyingRef = useRef<boolean>(false);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [anchorDate, setAnchorDate] = useState<string | null>(null);
   const [status, setStatus] = useState<string>("Initializing...");
   const [hoveredData, setHoveredData] = useState<HoveredData | null>(null);
   const [isMobile, setIsMobile] = useState<boolean>(false);
@@ -549,6 +594,15 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
     [selected],
   );
 
+  const activeIndicatorsRef = useRef<IndicatorDef[]>(activeIndicators);
+  activeIndicatorsRef.current = activeIndicators;
+  const normalizedRef = useRef<boolean>(normalized);
+  normalizedRef.current = normalized;
+  const hpEnabledRef = useRef<boolean>(hpEnabled);
+  hpEnabledRef.current = hpEnabled;
+  const timeframeRef = useRef<Timeframe>(timeframe);
+  timeframeRef.current = timeframe;
+
   const filteredIndicators = useMemo(() => {
     if (selectedCategory === "all") return INDICATORS;
     return INDICATORS.filter((ind) => INDICATOR_CATEGORIES[ind.id] === selectedCategory);
@@ -557,6 +611,8 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
   const scrollToLatest = () => {
     if (!chartRef.current) return;
     try {
+      anchorRef.current = null;
+      setAnchorDate(null);
       chartRef.current.timeScale().fitContent();
     } catch {
       /* empty */
@@ -564,6 +620,8 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
   };
 
   const handlePeriodChange = (p: Period) => {
+    anchorRef.current = null;
+    setAnchorDate(null);
     setPeriod(p);
     setTimeout(() => scrollToLatest(), 50);
     setTimeout(() => scrollToLatest(), 300);
@@ -652,6 +710,7 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
         time: pt.date,
         values: collectValuesFor(arr, idx, activeIndicators),
         hpDev: collectHpDevAt(pt.time, hpDevCacheRef.current),
+        point: pt,
       });
     };
 
@@ -671,9 +730,23 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
       publishHover(idx);
     });
 
-    // 정규화된 시리즈는 공통 % 축(right)에, raw는 각자 고유 스케일에 배치
+    // 정규화된 시리즈는 공통 % 축(right)에, raw는 각자 고유 스케일(scaleGroup 일치 시 공유)에 배치
+    const groupScaleMap = new Map<string, string>();
+    let overlayCounter = 2;
+
     activeIndicators.forEach((ind, i) => {
-      const scaleId = normalized ? "right" : i === 0 ? "right" : i === 1 ? "left" : `macro_overlay_${i}`;
+      let scaleId = "right";
+      if (!normalized) {
+        if (ind.scaleGroup) {
+          if (!groupScaleMap.has(ind.scaleGroup)) {
+            const assigned = i === 0 ? "right" : i === 1 ? "left" : `macro_overlay_${overlayCounter++}`;
+            groupScaleMap.set(ind.scaleGroup, assigned);
+          }
+          scaleId = groupScaleMap.get(ind.scaleGroup)!;
+        } else {
+          scaleId = i === 0 ? "right" : i === 1 ? "left" : `macro_overlay_${overlayCounter++}`;
+        }
+      }
 
       const isArea = !!ind.area && !normalized; // 면적은 raw 상태에서만 가독성 있음
       const isHistogram = !!ind.histogram && !normalized;
@@ -830,11 +903,77 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
         time: last.date,
         values: collectValuesFor(displayPts, displayPts.length - 1, activeIndicators),
         hpDev: collectHpDevAt(last.time, hpDevCacheRef.current),
+        point: last,
       });
     }
 
+    // 정규화 모드 시 화면 이동(패닝/줌) 후 가시 영역 좌측 첫 날짜(t0) 기준 100% 동적 재기준 (출발선 일치)
+    const onRangeChange = () => {
+      if (applyingRef.current || !normalizedRef.current) return;
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = setTimeout(() => {
+        const c = chartRef.current;
+        if (!c || applyingRef.current || !normalizedRef.current) return;
+        const logical = c.timeScale().getVisibleLogicalRange();
+        if (!logical) return;
+
+        const pts = chartDataRef.current;
+        if (!pts || pts.length === 0) return;
+
+        const fromIdx = Math.max(0, Math.min(pts.length - 1, Math.round(logical.from)));
+        const t0 = pts[fromIdx]?.time;
+        if (!t0 || t0 === anchorRef.current) return;
+
+        anchorRef.current = t0;
+        setAnchorDate(t0);
+
+        applyingRef.current = true;
+        const currentFullPts = fullDataRef.current || [];
+        const currentDStart = displayStartRef.current;
+        const cache = hpDevCacheRef.current;
+
+        activeIndicatorsRef.current.forEach((ind) => {
+          const s = seriesRef.current.get(ind.id);
+          if (!s) return;
+          const deviation = applySeriesData(
+            ind,
+            s,
+            currentFullPts,
+            currentDStart,
+            true,
+            hpEnabledRef.current,
+            timeframeRef.current,
+            t0,
+          );
+          if (deviation) {
+            const m = new Map<string, number>();
+            deviation.forEach((d) => m.set(d.time, d.value));
+            cache.set(ind.id, m);
+          }
+        });
+
+        c.timeScale().setVisibleLogicalRange(logical);
+        try {
+          c.priceScale("right").applyOptions({ autoScale: true });
+        } catch {
+          /* ignore */
+        }
+        requestAnimationFrame(() => {
+          applyingRef.current = false;
+        });
+      }, 150);
+    };
+
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange);
+
     setTimeout(() => scrollToLatest(), 50);
     return () => {
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      try {
+        chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange);
+      } catch {
+        /* ignore */
+      }
       // cleanup에서만 remove — effect 시작 시 재호출하면 disposed 차트 이중 제거로 크래시남
       chart.remove();
       if (chartRef.current === chart) chartRef.current = null;
@@ -860,6 +999,7 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
         normalized,
         hpEnabled,
         timeframe,
+        anchorRef.current ?? undefined,
       );
       if (deviation) {
         const m = new Map<string, number>();
@@ -874,6 +1014,7 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
         time: last.date,
         values: collectValuesFor(formattedData, formattedData.length - 1, activeIndicators),
         hpDev: collectHpDevAt(last.time, hpDevCache),
+        point: last,
       });
     }
 
@@ -914,6 +1055,21 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
             >
               지표 선택 ({selected.size}) {isPickerOpen ? "▲" : "▼"}
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelected(new Set(["sp500_ey", "fwd_dgs10", "ndx_ey"]));
+                setNormalized(false);
+                setPeriod("1Y");
+                anchorRef.current = null;
+                setAnchorDate(null);
+                setTimeout(() => scrollToLatest(), 50);
+              }}
+              className="text-[9px] md:text-[10px] px-2 py-0.5 rounded bg-blue-950/70 hover:bg-blue-900/90 text-blue-300 font-bold border border-blue-600/70 flex items-center gap-1 transition-all shadow-sm"
+              title="FactSet S&P 500 선행 이익수익률 vs 미 국채 10년물 vs 나스닥 100 선행 이익수익률 프리셋"
+            >
+              📈 선행 EY vs 국채 10Y
+            </button>
             <div className="flex items-center gap-1" role="group" aria-label="Period">
               {PERIODS.map((p) => (
                 <button
@@ -950,13 +1106,17 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
             </div>
             <button
               type="button"
-              onClick={() => setNormalized((v) => !v)}
+              onClick={() => {
+                anchorRef.current = null;
+                setAnchorDate(null);
+                setNormalized((v) => !v);
+              }}
               className={`text-[9px] px-2 py-0.5 rounded border font-bold tracking-tighter uppercase transition-all ${
                 normalized
                   ? "bg-purple-600 text-white border-purple-500"
                   : "bg-slate-700 hover:bg-slate-600 text-slate-300 border-slate-600"
               }`}
-              title="각 지표를 시작=100(%)로 리베이스해 공통 % 축에 겹쳐 비교"
+              title="각 지표를 화면 좌측 기준=100(%)로 동적 리베이스해 공통 % 축에 겹쳐 비교 (화면 이동 시 자동 재정렬)"
             >
               {normalized ? "정규화 %" : "원본"}
             </button>
@@ -1054,6 +1214,21 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
                 {isStale && (
                   <span className="text-slate-500 font-normal ml-0.5">({entry.date.slice(5)})</span>
                 )}
+                {ind.id === "sp500_ey" && (hoveredData.point?.sp500_forward_pe != null || hoveredData.point?.risk_premium_pp != null) && (
+                  <span className="text-slate-400 font-normal ml-1">
+                    {hoveredData.point?.sp500_forward_pe != null && (
+                      <span>
+                        (선행 PER {hoveredData.point.sp500_forward_pe.toFixed(1)}배
+                        {hoveredData.point.sp500_forward_eps != null ? `, EPS $${hoveredData.point.sp500_forward_eps.toFixed(2)}` : ""})
+                      </span>
+                    )}
+                    {hoveredData.point?.risk_premium_pp != null && (
+                      <span className="text-amber-300 ml-1">
+                        · ERP {hoveredData.point.risk_premium_pp >= 0 ? "+" : ""}{hoveredData.point.risk_premium_pp.toFixed(2)}%p
+                      </span>
+                    )}
+                  </span>
+                )}
                 {hp != null && (
                   <span className="text-pink-300 font-normal ml-1">
                     (이탈 {hp.toFixed(1)})
@@ -1073,7 +1248,19 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
               ℹ️ ISM: 익월초 발표(전월치) → 참조월 매핑 (10월치는 11월초 발표)
             </span>
           )}
-          {normalized && <span className="text-purple-400 italic">(정규화: 기준일=100)</span>}
+          {activeIndicators.some((i) => i.id === "sp500_ey" || i.id === "fwd_dgs10" || i.id === "ndx_ey") && (
+            <span
+              className="text-blue-300 text-[9px] md:text-[10px] bg-blue-950/40 border border-blue-800/60 px-1.5 py-0.5 rounded cursor-help"
+              title="자료: FactSet Earnings Insight (S&P 500 선행 PER/EPS, 주간), 미 재무부 (미 국채 10년물), dollarliquidity.com (나스닥 100 선행 PER/EY)"
+            >
+              ℹ️ 자료: FactSet(S&P 500 선행 PER), 미 재무부(국채 10년), dollarliquidity(나스닥 100)
+            </span>
+          )}
+          {normalized && (
+            <span className="text-purple-400 italic">
+              (정규화: 기준일 {anchorDate ?? displayStart ?? "시작"}=100)
+            </span>
+          )}
           {hpEnabled && activeIndicators.some((i) => INDEX_HP_IDS.has(i.id)) && (
             <span className="text-pink-400/80 italic">분홍선=HP추세 · 하단=이탈(100=추세)</span>
           )}
@@ -1104,7 +1291,7 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
           <div className="absolute top-2 left-3 z-20 pointer-events-none max-w-[90%]">
             <span className="text-[9px] md:text-[10px] font-black text-slate-500 uppercase tracking-widest line-clamp-1">
               {normalized
-                ? "Normalized (% change from start) — 공통 % 스케일"
+                ? `Normalized (${anchorDate ? `기준일 ${anchorDate}` : "% change from start"}) — 공통 % 스케일`
                 : hpEnabled
                   ? "다중 스케일 + HP/200MA 분홍점선 · 하단 이탈=(지수/추세)×100"
                   : "다중 스케일 오버레이 — HY Spread 200MA(분홍 점선)"}

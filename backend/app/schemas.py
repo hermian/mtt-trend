@@ -73,12 +73,21 @@ class MacroDataPoint(BaseModel):
     eci: Optional[float] = None          # FRED ECIALLCIV pc1 (미국 고용비용지수 ECI YoY, %) → fred_macro
     export_avg: Optional[float] = None   # kr_export_avg (FinJump 주간, 조회 시 ffill)
     ism_pmi: Optional[float] = None      # Investing ISM_PMI(발표일 원본) → 조회 시 참조월 정규화+ffill
+    credit_total: Optional[float] = None       # 전체(KP+KQ) 신용잔고 (조원) — kofia_credit_loan
     credit_kospi: Optional[float] = None       # KOSPI 신용잔고 (조원) — kofia_credit_loan
     credit_kosdaq: Optional[float] = None      # KOSDAQ 신용잔고 (조원) — kofia_credit_loan
+    credit_total_pct: Optional[float] = None   # 전체(KP+KQ) 신용잔고/시가총액 (%)
     credit_kospi_pct: Optional[float] = None   # KOSPI 신용잔고/시가총액 (%)
     credit_kosdaq_pct: Optional[float] = None  # KOSDAQ 신용잔고/시가총액 (%)
     forced_sell: Optional[float] = None        # 미수금 반대매매 금액 (억원) — kofia_stock_money
     forced_sell_ratio: Optional[float] = None  # 미수금 대비 반대매매 비중 (%)
+    sp500_ey: Optional[float] = None           # S&P 500 선행 이익수익률 (1/PER, %) — us_forward_ep
+    sp500_forward_pe: Optional[float] = None   # S&P 500 선행 PER (배) — us_forward_ep
+    sp500_forward_eps: Optional[float] = None  # S&P 500 선행 EPS ($) — us_forward_ep
+    ndx_ey: Optional[float] = None             # 나스닥 100 선행 이익수익률 (%) — us_forward_ep
+    ndx_forward_pe: Optional[float] = None     # 나스닥 100 선행 PER (배) — us_forward_ep
+    fwd_dgs10: Optional[float] = None          # 미 국채 10년물 금리 (주간 밸류에이션 매칭, %) — us_forward_ep
+    risk_premium_pp: Optional[float] = None    # 주식 위험프리미엄 (S&P 선행 EY - 국채 10년, %p) — us_forward_ep
 
 class MacroDataResponse(BaseModel):
     data: List[MacroDataPoint]

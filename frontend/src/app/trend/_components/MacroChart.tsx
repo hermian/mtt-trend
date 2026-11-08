@@ -131,6 +131,8 @@ interface IndicatorDef {
   /** 월간 등 희소 지표 — 값 변경일만 Histogram (normalized 시 Line 폴백) */
   histogram?: boolean;
   raw: (v: number) => string;
+  /** Y축 눈금자(Price Scale) 전용 포맷터 (생략 시 raw에서 수치/단위 추출 또는 scaleGroup 기본값 사용) */
+  axis?: (v: number) => string;
   /** 지표 보충 설명/안내 (툴팁 및 범례용) */
   desc?: string;
   /** 같은 축을 공유할 그룹 (예: yield_pct는 동일한 % 우측 눈금자 공유) */
@@ -175,21 +177,21 @@ const INDICATORS: IndicatorDef[] = [
   { id: "move", label: "MOVE", color: "#f472b6", raw: (v) => `MOVE ${v.toFixed(0)}`, desc: "미국 국채 변동성 지수 (채권시장 공포 지수)" },
   { id: "vxsmh", label: "VXSMH", color: "#d946ef", raw: (v) => `VXSMH ${v.toFixed(1)}`, desc: "반도체 ETF(SMH) 변동성 지수" },
   { id: "vxn", label: "VXN", color: "#38bdf8", raw: (v) => `VXN ${v.toFixed(1)}`, desc: "나스닥 100 변동성 지수" },
-  { id: "us_2y", label: "US 2Y", color: "#60a5fa", scaleGroup: "yield_pct", raw: (v) => `2Y ${v.toFixed(2)}%`, desc: "미국 국채 2년물 금리 (단기 통화정책 기대 반영)" },
-  { id: "us_10y", label: "US 10Y", color: "#818cf8", scaleGroup: "yield_pct", raw: (v) => `10Y ${v.toFixed(2)}%`, desc: "미국 국채 10년물 금리 (글로벌 벤치마크 장기금리)" },
-  { id: "us_10y_breakeven", label: "10Y 기대인플레", color: "#ec4899", raw: (v) => `10Y BEI ${v.toFixed(2)}%`, desc: "미국 10년 기대인플레이션율 (TIPS 스프레드, %)" },
-  { id: "us_30y", label: "US 30Y", color: "#a5b4fc", scaleGroup: "yield_pct", raw: (v) => `30Y ${v.toFixed(2)}%`, desc: "미국 국채 30년물 금리 (초장기 국채)" },
-  { id: "us_spread", label: "US 2-10", color: "#4ade80", raw: (v) => `2-10 ${v.toFixed(2)}%`, desc: "미국 국채 장단기 금리차 (10년물 - 2년물 스프레드, 경기침체 선행)" },
-  { id: "kr_10y", label: "KR 10Y", color: "#fbbf24", scaleGroup: "yield_pct", raw: (v) => `KR10 ${v.toFixed(2)}%`, desc: "한국 국채 10년물 금리 (%)" },
-  { id: "fed_funds", label: "Fed Funds", color: "#67e8f9", scaleGroup: "yield_pct", raw: (v) => `FF ${v.toFixed(2)}%`, desc: "미국 연방기금 실효금리 (Fed 기준금리, %)" },
-  { id: "bok_base", label: "BOK Base", color: "#fb7185", scaleGroup: "yield_pct", raw: (v) => `BOK ${v.toFixed(2)}%`, desc: "한국은행 기준금리 (%)" },
-  { id: "sp500_ey", label: "S&P 선행 EY", color: "#3b82f6", scaleGroup: "yield_pct", raw: (v) => `S&P EY ${v.toFixed(2)}%`, desc: "S&P 500 12M 선행 이익수익률 (1/PER, FactSet 주간)" },
-  { id: "fwd_dgs10", label: "미 국채 10년 (주간)", color: "#ef4444", scaleGroup: "yield_pct", raw: (v) => `10Y(주간) ${v.toFixed(2)}%`, desc: "미 국채 10년물 금리 (선행 EP 주간 매칭, %)" },
-  { id: "ndx_ey", label: "나스닥 선행 EY", color: "#10b981", scaleGroup: "yield_pct", raw: (v) => `NDX EY ${v.toFixed(2)}%`, desc: "나스닥 100 선행 이익수익률 (dollarliquidity 주간, %)" },
-  { id: "risk_premium_pp", label: "위험 프리미엄", color: "#f59e0b", raw: (v) => `ERP ${v.toFixed(2)}%p`, desc: "주식 위험프리미엄 (S&P 500 선행 EY - 미 국채 10년물, %p)" },
-  { id: "sp500_forward_pe", label: "S&P 선행 PER", color: "#a855f7", raw: (v) => `S&P Fwd PER ${v.toFixed(1)}배`, desc: "S&P 500 12M 선행 PER (FactSet 주간)" },
-  { id: "sp500_forward_eps", label: "S&P 선행 EPS", color: "#06b6d4", raw: (v) => `S&P Fwd EPS $${v.toFixed(2)}`, desc: "S&P 500 12M 선행 EPS ($)" },
-  { id: "ndx_forward_pe", label: "나스닥 선행 PER", color: "#14b8a6", raw: (v) => `NDX Fwd PER ${v.toFixed(1)}배`, desc: "나스닥 100 선행 PER (dollarliquidity 주간)" },
+  { id: "us_2y", label: "US 2Y", color: "#60a5fa", scaleGroup: "yield_pct", raw: (v) => `${v.toFixed(2)}%`, desc: "미국 국채 2년물 금리 (단기 통화정책 기대 반영)" },
+  { id: "us_10y", label: "US 10Y", color: "#818cf8", scaleGroup: "yield_pct", raw: (v) => `${v.toFixed(2)}%`, desc: "미국 국채 10년물 금리 (글로벌 벤치마크 장기금리)" },
+  { id: "us_10y_breakeven", label: "10Y 기대인플레", color: "#ec4899", axis: (v) => `${v.toFixed(2)}%`, raw: (v) => `${v.toFixed(2)}%`, desc: "미국 10년 기대인플레이션율 (TIPS 스프레드, %)" },
+  { id: "us_30y", label: "US 30Y", color: "#a5b4fc", scaleGroup: "yield_pct", raw: (v) => `${v.toFixed(2)}%`, desc: "미국 국채 30년물 금리 (초장기 국채)" },
+  { id: "us_spread", label: "US 2-10", color: "#4ade80", axis: (v) => `${v.toFixed(2)}%`, raw: (v) => `${v.toFixed(2)}%`, desc: "미국 국채 장단기 금리차 (10년물 - 2년물 스프레드, 경기침체 선행)" },
+  { id: "kr_10y", label: "KR 10Y", color: "#fbbf24", scaleGroup: "yield_pct", raw: (v) => `${v.toFixed(2)}%`, desc: "한국 국채 10년물 금리 (%)" },
+  { id: "fed_funds", label: "Fed Funds", color: "#67e8f9", scaleGroup: "yield_pct", raw: (v) => `${v.toFixed(2)}%`, desc: "미국 연방기금 실효금리 (Fed 기준금리, %)" },
+  { id: "bok_base", label: "BOK Base", color: "#fb7185", scaleGroup: "yield_pct", raw: (v) => `${v.toFixed(2)}%`, desc: "한국은행 기준금리 (%)" },
+  { id: "sp500_ey", label: "S&P 선행 EY", color: "#3b82f6", scaleGroup: "yield_pct", raw: (v) => `${v.toFixed(2)}%`, desc: "S&P 500 12M 선행 이익수익률 (1/PER, FactSet 주간)" },
+  { id: "fwd_dgs10", label: "미 국채 10년 (주간)", color: "#ef4444", scaleGroup: "yield_pct", raw: (v) => `${v.toFixed(2)}%`, desc: "미 국채 10년물 금리 (선행 EP 주간 매칭, %)" },
+  { id: "ndx_ey", label: "나스닥 선행 EY", color: "#10b981", scaleGroup: "yield_pct", raw: (v) => `${v.toFixed(2)}%`, desc: "나스닥 100 선행 이익수익률 (dollarliquidity 주간, %)" },
+  { id: "risk_premium_pp", label: "위험 프리미엄", color: "#f59e0b", raw: (v) => `${v.toFixed(2)}%p`, desc: "주식 위험프리미엄 (S&P 500 선행 EY - 미 국채 10년물, %p)" },
+  { id: "sp500_forward_pe", label: "S&P 선행 PER", color: "#a855f7", raw: (v) => `${v.toFixed(1)}배`, desc: "S&P 500 12M 선행 PER (FactSet 주간)" },
+  { id: "sp500_forward_eps", label: "S&P 선행 EPS", color: "#06b6d4", raw: (v) => `$${v.toFixed(2)}`, desc: "S&P 500 12M 선행 EPS ($)" },
+  { id: "ndx_forward_pe", label: "나스닥 선행 PER", color: "#14b8a6", raw: (v) => `${v.toFixed(1)}배`, desc: "나스닥 100 선행 PER (dollarliquidity 주간)" },
   { id: "wti", label: "WTI", color: "#f97316", raw: (v) => `WTI $${v.toFixed(2)}`, desc: "WTI 원유 선물 가격 (배럴당 달러)" },
   { id: "brent", label: "Brent", color: "#ea580c", raw: (v) => `Brent $${v.toFixed(2)}`, desc: "브렌트유 선물 가격 (배럴당 달러)" },
   { id: "wti_fred", label: "WTI (FRED)", color: "#fdba74", raw: (v) => `WTI-F $${v.toFixed(2)}`, desc: "WTI 현물 가격 (FRED DCOILWTICO, 배럴당 달러)" },
@@ -750,7 +752,17 @@ export const MacroChart: React.FC<MacroChartProps> = () => {
 
       const isArea = !!ind.area && !normalized; // 면적은 raw 상태에서만 가독성 있음
       const isHistogram = !!ind.histogram && !normalized;
-      const formatter = normalized ? (v: number) => `${v.toFixed(1)}%` : ind.raw;
+      const formatter = normalized
+        ? (v: number) => `${v.toFixed(1)}%`
+        : ind.scaleGroup === "yield_pct"
+          ? (v: number) => `${v.toFixed(2)}%`
+          : ind.axis
+            ? ind.axis
+            : (v: number) => {
+                const s = ind.raw(v);
+                const m = s.match(/(?:[$₩¥€]|[-+]?\d).*$/);
+                return m ? m[0] : s;
+              };
       const commonOpts: any = {
         color: ind.color,
         lineWidth: 2,

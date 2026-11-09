@@ -10,6 +10,7 @@ import {
   IPriceLine,
   ColorType,
   CandlestickSeries,
+  BarSeries,
   LineSeries,
   AreaSeries,
   BaselineSeries,
@@ -115,6 +116,16 @@ export function AvwapChart() {
   const [interval, setInterval] = useState<"1D" | "1W" | "1M" | "1Q" | "1Y">("1D");
   const [symbol, setSymbol] = useState<string | null>(paramSymbol || null);
   const [priceScaleMode, setPriceScaleMode] = useState<"log" | "linear">("log");
+  const [chartType, setChartType] = useState<"candle" | "hlc">(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_chart_type");
+        if (saved === "candle" || saved === "hlc") return saved;
+      } catch {}
+    }
+    return "candle";
+  });
+  const isLight = chartType === "hlc";
   const [ddPeriod, setDdPeriod] = useState<"52w" | "3y" | "all">("52w");
 
   // Stock Search state
@@ -1086,10 +1097,14 @@ export function AvwapChart() {
       const closePl = plMap.get("close");
       if (closePl) {
         if (pt.close != null && Number.isFinite(pt.close)) {
-          const isUp = pt.open != null ? pt.close >= pt.open : true;
+          const isUp = isLight
+            ? (pt.change_pct != null ? pt.change_pct >= 0 : (pt.open != null ? pt.close >= pt.open : true))
+            : (pt.open != null ? pt.close >= pt.open : true);
           closePl.applyOptions({
             price: pt.close,
-            color: isUp ? "#ef4444" : "#3b82f6",
+            color: isLight
+              ? (isUp ? "#000000" : "#ef4444")
+              : (isUp ? "#ef4444" : "#3b82f6"),
             axisLabelVisible: true,
             title: "",
           });
@@ -1255,13 +1270,17 @@ export function AvwapChart() {
       }
 
       // 3. Volume & Vol MA
-      const isUpBar = pt.open != null ? pt.close >= pt.open : true;
+      const isUpBar = isLight
+        ? (pt.change_pct != null ? pt.change_pct >= 0 : (pt.open != null ? pt.close >= pt.open : true))
+        : (pt.open != null ? pt.close >= pt.open : true);
       const volPl = plMap.get("vol");
       if (volPl) {
         if (showLinesRef.current.volume && pt.volume != null && Number.isFinite(pt.volume)) {
           volPl.applyOptions({
             price: pt.volume,
-            color: isUpBar ? "rgba(239, 68, 68, 0.9)" : "rgba(59, 130, 246, 0.9)",
+            color: isLight
+              ? (isUpBar ? "#000000" : "#ef4444")
+              : (isUpBar ? "rgba(239, 68, 68, 0.9)" : "rgba(59, 130, 246, 0.9)"),
             axisLabelVisible: true,
             title: "",
           });
@@ -1289,7 +1308,9 @@ export function AvwapChart() {
         if (pt.amount != null && Number.isFinite(pt.amount)) {
           amtPl.applyOptions({
             price: pt.amount,
-            color: isUpBar ? "rgba(239, 68, 68, 0.9)" : "rgba(59, 130, 246, 0.9)",
+            color: isLight
+              ? (isUpBar ? "#000000" : "#ef4444")
+              : (isUpBar ? "rgba(239, 68, 68, 0.9)" : "rgba(59, 130, 246, 0.9)"),
             axisLabelVisible: true,
             title: "",
           });
@@ -1559,21 +1580,21 @@ export function AvwapChart() {
           autoSize: true,
           height: panel.height,
           layout: {
-            background: { type: ColorType.Solid, color: "#090d16" },
-            textColor: "#94a3b8",
+            background: { type: ColorType.Solid, color: isLight ? "#ffffff" : "#090d16" },
+            textColor: isLight ? "#475569" : "#94a3b8",
           },
           grid: {
-            vertLines: { color: "#1e293b" },
-            horzLines: { color: "#1e293b" },
+            vertLines: { color: isLight ? "#f1f5f9" : "#1e293b" },
+            horzLines: { color: isLight ? "#f1f5f9" : "#1e293b" },
           },
           timeScale: {
             visible: index === panels.length - 1,
-            borderColor: "#334155",
+            borderColor: isLight ? "#cbd5e1" : "#334155",
             rightOffset: 15,
             barSpacing: interval === "1D" ? 6 : interval === "1W" ? 10 : interval === "1M" ? 14 : interval === "1Q" ? 18 : 20,
           },
           rightPriceScale: {
-            borderColor: "#334155",
+            borderColor: isLight ? "#cbd5e1" : "#334155",
             scaleMargins: panel.id === "amount" 
               ? { top: 0.05, bottom: 0 } 
               : panel.id === "volume" 
@@ -1618,7 +1639,7 @@ export function AvwapChart() {
               labelVisible: true,
               style: LineStyle.Dotted,
               width: 1,
-              color: "rgba(148, 163, 184, 0.5)",
+              color: isLight ? "rgba(100, 116, 139, 0.4)" : "rgba(148, 163, 184, 0.5)",
             },
           },
         });
@@ -1691,15 +1712,22 @@ export function AvwapChart() {
 
         // 2. Panel: Main Price & AVWAP
         else if (panel.id === "main") {
-          // Candlestick series (Up: Red, Down: Blue)
-          const candleSeries = chart.addSeries(CandlestickSeries, {
-            upColor: "#ef4444",
-            downColor: "#3b82f6",
-            borderUpColor: "#ef4444",
-            borderDownColor: "#3b82f6",
-            wickUpColor: "#ef4444",
-            wickDownColor: "#3b82f6",
-          });
+          // Candlestick (Up: Red, Down: Blue) or HLC Bar (Up: Black, Down: Red, Open hidden)
+          const candleSeries = chartType === "candle"
+            ? chart.addSeries(CandlestickSeries, {
+                upColor: "#ef4444",
+                downColor: "#3b82f6",
+                borderUpColor: "#ef4444",
+                borderDownColor: "#3b82f6",
+                wickUpColor: "#ef4444",
+                wickDownColor: "#3b82f6",
+              })
+            : chart.addSeries(BarSeries, {
+                upColor: "#000000",
+                downColor: "#ef4444",
+                openVisible: true,
+                thinBars: false,
+              });
           activeSeries.push(candleSeries);
 
           const candleMarkers = createSeriesMarkers(candleSeries, []);
@@ -1712,7 +1740,7 @@ export function AvwapChart() {
 
           const closeHoverLine = candleSeries.createPriceLine({
             price: 0,
-            color: "#ef4444",
+            color: isLight ? "#000000" : "#ef4444",
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             lineVisible: false,
@@ -1796,8 +1824,9 @@ export function AvwapChart() {
           crosshairPriceLinesRef.current.set("bb", bbHoverLine);
 
           // Base VWAP, HVWAP, LVWAP
+          const vwapColor = isLight ? "#4f46e5" : "#ffffff";
           const vwapSeries = chart.addSeries(LineSeries, {
-            color: "#ffffff",
+            color: vwapColor,
             lineWidth: 2,
             lineStyle: LineStyle.Solid,
             priceLineVisible: false,
@@ -1808,18 +1837,18 @@ export function AvwapChart() {
             id: "vwap",
             name: "VWAP",
             series: vwapSeries,
-            color: "#ffffff",
+            color: vwapColor,
             defaultWidth: 2,
           });
           const vwapHoverLine = vwapSeries.createPriceLine({
             price: 0,
-            color: "#ffffff",
+            color: vwapColor,
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             lineVisible: false,
             axisLabelVisible: false,
             title: "",
-            axisLabelTextColor: "#000000",
+            axisLabelTextColor: isLight ? "#ffffff" : "#000000",
           });
           crosshairPriceLinesRef.current.set("vwap", vwapHoverLine);
 
@@ -1849,8 +1878,9 @@ export function AvwapChart() {
           });
           crosshairPriceLinesRef.current.set("hvwap", hvwapHoverLine);
 
+          const lvwapColor = isLight ? "#d97706" : "#eab308";
           const lvwapSeries = chart.addSeries(LineSeries, {
-            color: "#eab308",
+            color: lvwapColor,
             lineWidth: 2,
             lineStyle: LineStyle.Solid,
             priceLineVisible: false,
@@ -1861,12 +1891,12 @@ export function AvwapChart() {
             id: "lvwap",
             name: "LVWAP(최저)",
             series: lvwapSeries,
-            color: "#eab308",
+            color: lvwapColor,
             defaultWidth: 2,
           });
           const lvwapHoverLine = lvwapSeries.createPriceLine({
             price: 0,
-            color: "#eab308",
+            color: lvwapColor,
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             lineVisible: false,
@@ -2153,7 +2183,7 @@ export function AvwapChart() {
 
           const volHoverLine = volSeries.createPriceLine({
             price: 0,
-            color: "rgba(239, 68, 68, 0.9)",
+            color: isLight ? "#000000" : "rgba(239, 68, 68, 0.9)",
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             lineVisible: false,
@@ -2163,7 +2193,7 @@ export function AvwapChart() {
           crosshairPriceLinesRef.current.set("vol", volHoverLine);
 
           const volMaSeries = chart.addSeries(LineSeries, {
-            color: "#60a5fa",
+            color: isLight ? "#2563eb" : "#60a5fa",
             lineWidth: 1,
             priceFormat: { type: "volume" },
             priceLineVisible: false,
@@ -2173,7 +2203,7 @@ export function AvwapChart() {
 
           const volMaHoverLine = volMaSeries.createPriceLine({
             price: 0,
-            color: "#60a5fa",
+            color: isLight ? "#2563eb" : "#60a5fa",
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             lineVisible: false,
@@ -2228,7 +2258,7 @@ export function AvwapChart() {
 
           const amtHoverLine = amtSeries.createPriceLine({
             price: 0,
-            color: "#f59e0b",
+            color: isLight ? "#000000" : "#f59e0b",
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             lineVisible: false,
@@ -2238,7 +2268,7 @@ export function AvwapChart() {
           crosshairPriceLinesRef.current.set("amt", amtHoverLine);
 
           const amtSmaSeries = chart.addSeries(LineSeries, {
-            color: "#f59e0b",
+            color: isLight ? "#d97706" : "#f59e0b",
             lineWidth: 2,
             priceFormat: amtFormat,
             priceLineVisible: false,
@@ -2248,7 +2278,7 @@ export function AvwapChart() {
 
           const amtSmaHoverLine = amtSmaSeries.createPriceLine({
             price: 0,
-            color: "#f59e0b",
+            color: isLight ? "#d97706" : "#f59e0b",
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             lineVisible: false,
@@ -2739,12 +2769,25 @@ export function AvwapChart() {
         // 2. Main (Candlesticks, MAs, BB Upper, VWAPs, HP Trend, Anchors)
         const mainSeriesList = seriesRef.current.get("main") || [];
         if (mainSeriesList.length > 0) {
-          // Candlestick
+          // Candlestick / HLC Bar (William O'Neil / MarketSmith)
           const candleData = pts
-            .map((p) => {
+            .map((p, idx) => {
               const time = toChartTime(p.date);
               if (!time) return null;
-              return { time, open: p.open, high: p.high, low: p.low, close: p.close };
+              const isHlc = chartType === "hlc";
+              const prev = idx > 0 ? pts[idx - 1] : null;
+              // 윌리엄 오닐 차트: 전일 종가 대비 상승(검정)/하락(붉은색), C와 O 동일(open = close)
+              const isUp = isHlc
+                ? (p.change_pct != null ? p.change_pct >= 0 : (prev ? p.close >= prev.close : (p.open != null ? p.close >= p.open : true)))
+                : (p.open != null ? p.close >= p.open : true);
+              return {
+                time,
+                open: isHlc ? p.close : p.open,
+                high: p.high,
+                low: p.low,
+                close: p.close,
+                ...(isHlc ? { color: isUp ? "#000000" : "#ef4444" } : {}),
+              };
             })
             .filter((v): v is NonNullable<typeof v> => v !== null);
           mainSeriesList[0].setData(candleData);
@@ -2927,15 +2970,20 @@ export function AvwapChart() {
           const volMaS = volSeriesList[1];
           const vixS = volSeriesList[2];
 
+          const volUpColor = isLight ? "rgba(0, 0, 0, 0.75)" : "rgba(239, 68, 68, 0.6)";
+          const volDnColor = isLight ? "rgba(239, 68, 68, 0.75)" : "rgba(59, 130, 246, 0.6)";
           const volData = pts
-            .map((p) => {
+            .map((p, idx) => {
               const time = toChartTime(p.date);
               if (!time) return null;
-              const isUp = p.open != null ? p.close >= p.open : true;
+              const prev = idx > 0 ? pts[idx - 1] : null;
+              const isUp = isLight
+                ? (p.change_pct != null ? p.change_pct >= 0 : (prev ? p.close >= prev.close : (p.open != null ? p.close >= p.open : true)))
+                : (p.open != null ? p.close >= p.open : true);
               return {
                 time,
                 value: p.volume,
-                color: isUp ? "rgba(239, 68, 68, 0.6)" : "rgba(59, 130, 246, 0.6)",
+                color: isUp ? volUpColor : volDnColor,
               };
             })
             .filter((v): v is NonNullable<typeof v> => v !== null);
@@ -2951,15 +2999,20 @@ export function AvwapChart() {
           const amtS = amtSeriesList[0];
           const amtSmaS = amtSeriesList[1];
 
+          const amtUpColor = isLight ? "rgba(0, 0, 0, 0.75)" : "rgba(239, 68, 68, 0.6)";
+          const amtDnColor = isLight ? "rgba(239, 68, 68, 0.75)" : "rgba(59, 130, 246, 0.6)";
           const amtData = pts
-            .map((p) => {
+            .map((p, idx) => {
               const time = toChartTime(p.date);
               if (!time || p.amount == null) return null;
-              const isUp = p.open != null ? p.close >= p.open : true;
+              const prev = idx > 0 ? pts[idx - 1] : null;
+              const isUp = isLight
+                ? (p.change_pct != null ? p.change_pct >= 0 : (prev ? p.close >= prev.close : (p.open != null ? p.close >= p.open : true)))
+                : (p.open != null ? p.close >= p.open : true);
               return {
                 time,
                 value: p.amount,
-                color: isUp ? "rgba(239, 68, 68, 0.6)" : "rgba(59, 130, 246, 0.6)",
+                color: isUp ? amtUpColor : amtDnColor,
               };
             })
             .filter((v): v is NonNullable<typeof v> => v !== null);
@@ -3027,7 +3080,7 @@ export function AvwapChart() {
     return () => {
       cleanup();
     };
-  }, [chartData, interval, market, symbol, isEokUnit, isMobile, showMdd, showVolume, showVixFix, showAmount, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult]);
+  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, showVolume, showVixFix, showAmount, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult]);
 
   // Update dynamic visibility of optional lines without rebuilding charts
   useEffect(() => {
@@ -3175,15 +3228,20 @@ export function AvwapChart() {
       const volSeriesList = seriesRef.current.get("volume") || [];
       if (volSeriesList.length >= 3) {
         if (volSeriesList[0]) {
+          const volUpColor = isLight ? "rgba(0, 0, 0, 0.75)" : "rgba(239, 68, 68, 0.6)";
+          const volDnColor = isLight ? "rgba(239, 68, 68, 0.75)" : "rgba(59, 130, 246, 0.6)";
           const volData = chartData.points
-            .map((p) => {
+            .map((p, idx) => {
               const time = toChartTime(p.date);
               if (!time) return null;
-              const isUp = p.open != null ? p.close >= p.open : true;
+              const prev = idx > 0 ? chartData.points[idx - 1] : null;
+              const isUp = isLight
+                ? (p.change_pct != null ? p.change_pct >= 0 : (prev ? p.close >= prev.close : (p.open != null ? p.close >= p.open : true)))
+                : (p.open != null ? p.close >= p.open : true);
               return {
                 time,
                 value: p.volume,
-                color: isUp ? "rgba(239, 68, 68, 0.6)" : "rgba(59, 130, 246, 0.6)",
+                color: isUp ? volUpColor : volDnColor,
               };
             })
             .filter((v): v is NonNullable<typeof v> => v !== null);
@@ -3197,7 +3255,7 @@ export function AvwapChart() {
         }
       }
     }
-  }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showSupertrend, supertrendConfig, showDdFtd, showVolume, showVixFix, interval, enabledAnchors, hiddenMaKeys, chartData, hpResult, supertrendSeries, isKospi, showKhkLine, khkLineData]);
+  }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showSupertrend, supertrendConfig, showDdFtd, showVolume, showVixFix, chartType, interval, enabledAnchors, hiddenMaKeys, chartData, hpResult, supertrendSeries, isKospi, showKhkLine, khkLineData]);
 
   // Update Drawdown (MDD / 52W / 3Y) series dynamically when ddPeriod changes
   useEffect(() => {
@@ -3303,6 +3361,9 @@ export function AvwapChart() {
     }
     return `${val.toFixed(1)}조`;
   };
+
+  const panelBgClass = isLight ? "bg-white" : "bg-[#090d16]";
+  const panelBorderClass = isLight ? "border-gray-200" : "border-gray-800";
 
   return (
     <div className="flex flex-col h-full bg-gray-950 text-white select-none">
@@ -3595,6 +3656,30 @@ export function AvwapChart() {
                 title={mode === "log" ? "로그 스케일 (기본)" : "선형 스케일"}
               >
                 {mode === "log" ? "로그(Log)" : "선형(Linear)"}
+              </button>
+            ))}
+          </div>
+
+          {/* Chart Type Toggle (Candle vs HLC Bar) */}
+          <div className="inline-flex rounded-lg bg-gray-800/80 p-1 border border-gray-700">
+            {(["candle", "hlc"] as const).map((type) => (
+              <button
+                key={type}
+                type="button"
+                onClick={() => {
+                  setChartType(type);
+                  try {
+                    localStorage.setItem("mtt_chart_type", type);
+                  } catch {}
+                }}
+                className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all ${
+                  chartType === type
+                    ? "bg-blue-600 text-white shadow-md"
+                    : "text-gray-400 hover:text-white"
+                }`}
+                title={type === "candle" ? "캔들스틱 (기본 다크)" : "윌리엄 오닐 HLC Bar (Light 테마)"}
+              >
+                {type === "candle" ? "캔들" : "HLC (오닐)"}
               </button>
             ))}
           </div>
@@ -4584,7 +4669,7 @@ export function AvwapChart() {
       </div>
 
       {/* ── 4. Main Chart Canvas Area ── */}
-      <div className="flex-1 relative overflow-hidden bg-gray-950">
+      <div className={`flex-1 relative overflow-hidden ${isLight ? "bg-gray-100" : "bg-gray-950"}`}>
         {isLoading && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-gray-950/80 backdrop-blur-sm z-30 text-emerald-400 font-mono text-sm gap-2">
             <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
@@ -4606,17 +4691,19 @@ export function AvwapChart() {
           <div
             ref={verticalGuideRef}
             className="absolute top-0 bottom-0 w-[1px] bg-slate-400/80 pointer-events-none z-30 hidden"
-            style={{ borderLeft: "1px dashed rgba(148, 163, 184, 0.7)" }}
+            style={{ borderLeft: isLight ? "1px dashed rgba(100, 116, 139, 0.7)" : "1px dashed rgba(148, 163, 184, 0.7)" }}
           />
 
           {/* Panel 1: Drawdown / MDD */}
           {showMdd && (
-            <div className="w-full relative border-b border-gray-800 bg-[#090d16]">
-              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5 bg-gray-900/80 px-2 py-0.5 rounded border border-gray-800 backdrop-blur-sm shadow-sm">
-                <span className="text-[11px] font-bold text-gray-300">
+            <div className={`w-full relative border-b ${panelBorderClass} ${panelBgClass}`}>
+              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 px-2 py-0.5 rounded border backdrop-blur-sm shadow-sm ${
+                isLight ? "bg-white/90 border-gray-300 text-gray-800" : "bg-gray-900/80 border-gray-800 text-gray-300"
+              }`}>
+                <span className={`text-[11px] font-bold ${isLight ? "text-gray-800" : "text-gray-300"}`}>
                   낙폭 ({ddPeriod === "52w" ? "52주" : ddPeriod === "3y" ? "3년" : "전기간"})
                 </span>
-                <div className="flex items-center gap-0.5 ml-1 bg-gray-950 p-0.5 rounded border border-gray-800">
+                <div className={`flex items-center gap-0.5 ml-1 p-0.5 rounded border ${isLight ? "bg-gray-100 border-gray-200" : "bg-gray-950 border-gray-800"}`}>
                   <button
                     type="button"
                     onClick={() => setDdPeriod("52w")}
@@ -4657,8 +4744,10 @@ export function AvwapChart() {
           )}
 
           {/* Panel 2: Main Candlestick & AVWAP */}
-          <div className="w-full relative border-b border-gray-800 bg-[#090d16]">
-            <div className="absolute top-2 left-3 z-10 flex items-center gap-2 text-xs font-bold text-gray-300 bg-gray-900/70 px-2.5 py-1 rounded border border-gray-700/80 backdrop-blur-sm">
+          <div className={`w-full relative border-b ${panelBorderClass} ${panelBgClass}`}>
+            <div className={`absolute top-2 left-3 z-10 flex items-center gap-2 text-xs font-bold px-2.5 py-1 rounded border backdrop-blur-sm ${
+              isLight ? "bg-white/90 border-gray-300 text-gray-800 shadow-sm" : "bg-gray-900/70 border-gray-700/80 text-gray-300"
+            }`}>
               {chartData?.name && (isStockMode || chartData.market === "ETF" || chartData.market === "US_ETF") ? (
                 <StockNameLink
                   name={chartData.name}
@@ -4669,21 +4758,24 @@ export function AvwapChart() {
                       ? "etf"
                       : "stock"
                   }
-                  className="text-white uppercase hover:text-blue-400 hover:underline transition-colors inline-flex items-center gap-1 cursor-pointer"
+                  className={`${isLight ? "text-gray-900 hover:text-blue-600" : "text-white hover:text-blue-400"} uppercase hover:underline transition-colors inline-flex items-center gap-1 cursor-pointer`}
                   title={`${chartData.name} Screener 차트 열기 (새 창)`}
                 >
                   <span>{chartData.name}</span>
-                  <span className="text-[10px] text-gray-400">↗</span>
+                  <span className={`text-[10px] ${isLight ? "text-gray-500" : "text-gray-400"}`}>↗</span>
                 </StockNameLink>
               ) : (
-                <span className="text-white uppercase">
+                <span className={`${isLight ? "text-gray-900" : "text-white"} uppercase`}>
                   {chartData?.name || (symbol ? symbol : market)}
                 </span>
               )}
-              <span className="text-blue-400">{interval}</span>
-              <span className="text-purple-400 font-mono text-[11px]">[{priceScaleMode.toUpperCase()}]</span>
-              <span className="text-gray-500">|</span>
-              <span className="text-gray-400">AVWAP & MAs</span>
+              <span className={isLight ? "text-blue-600" : "text-blue-400"}>{interval}</span>
+              <span className={`${isLight ? "text-purple-600" : "text-purple-400"} font-mono text-[11px]`}>[{priceScaleMode.toUpperCase()}]</span>
+              <span className={`${isLight ? "text-emerald-700" : "text-emerald-400"} font-bold text-[11px]`}>
+                {chartType === "hlc" ? "HLC (오닐)" : "Candle"}
+              </span>
+              <span className={isLight ? "text-gray-400" : "text-gray-500"}>|</span>
+              <span className={isLight ? "text-gray-600" : "text-gray-400"}>AVWAP & MAs</span>
             </div>
 
             {/* Highlighted Line Guide Badge */}
@@ -4720,8 +4812,10 @@ export function AvwapChart() {
 
           {/* Panel HP: HP Deviation (이탈도) */}
           {showHp && (
-            <div className="w-full relative border-b border-gray-800 bg-[#090d16]">
-              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold text-gray-400 bg-gray-900/60 px-2 py-0.5 rounded border border-gray-800">
+            <div className={`w-full relative border-b ${panelBorderClass} ${panelBgClass}`}>
+              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
+                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+              }`}>
                 <span className="text-pink-400 font-bold">HP 이탈도</span>
                 <span className="text-gray-400 font-mono text-[10px] hidden sm:inline">(100 = 추세 일치, &gt;100 상회, &lt;100 하회)</span>
               </div>
@@ -4731,8 +4825,10 @@ export function AvwapChart() {
 
           {/* Panel 3: Volume & VIX Fix */}
           {(showVolume || showVixFix) && (
-            <div className={`w-full relative bg-[#090d16] ${showAmount || showMacd || showStoc || showAtrM ? "border-b border-gray-800" : ""}`}>
-              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold text-gray-400 bg-gray-900/60 px-2 py-0.5 rounded border border-gray-800">
+            <div className={`w-full relative ${panelBgClass} ${showAmount || showMacd || showStoc || showAtrM ? `border-b ${panelBorderClass}` : ""}`}>
+              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
+                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+              }`}>
                 <span>
                   {showVolume && showVixFix
                     ? "거래량 (막대) & VIX Fix (초록 점선)"
@@ -4752,8 +4848,10 @@ export function AvwapChart() {
 
           {/* Panel 4: Trading Amount (거래대금) & SMA50 */}
           {showAmount && (
-            <div className={`w-full relative bg-[#090d16] ${showMacd || showStoc || showAtrM ? "border-b border-gray-800" : ""}`}>
-              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold text-gray-400 bg-gray-900/60 px-2 py-0.5 rounded border border-gray-800">
+            <div className={`w-full relative ${panelBgClass} ${showMacd || showStoc || showAtrM ? `border-b ${panelBorderClass}` : ""}`}>
+              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
+                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+              }`}>
                 <span>거래대금 ({chartData?.amount_unit || "조원"})</span>
                 {market.toLowerCase() === "sox" && !symbol ? (
                   <span className="text-[10px] font-normal text-sky-300 bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-800/60 font-mono">
@@ -4775,8 +4873,10 @@ export function AvwapChart() {
 
           {/* Panel 5: MACD (12, 26, 9) */}
           {showMacd && (
-            <div className={`w-full relative bg-[#090d16] ${showStoc || showAtrM ? "border-b border-gray-800" : ""}`}>
-              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold text-gray-400 bg-gray-900/60 px-2 py-0.5 rounded border border-gray-800">
+            <div className={`w-full relative ${panelBgClass} ${showStoc || showAtrM ? `border-b ${panelBorderClass}` : ""}`}>
+              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
+                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+              }`}>
                 <span className="text-blue-400 font-bold">MACD (12, 26, 9)</span>
                 <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
                   (파랑: MACD, 주황 점선: Signal, 막대: Hist)
@@ -4788,8 +4888,10 @@ export function AvwapChart() {
 
           {/* Panel 6: Stochastic Slow (5,3,3 / 10,6,6 / 20,12,12) */}
           {showStoc && (
-            <div className={`w-full relative bg-[#090d16] ${showAtrM ? "border-b border-gray-800" : ""}`}>
-              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold text-gray-400 bg-gray-900/60 px-2 py-0.5 rounded border border-gray-800">
+            <div className={`w-full relative ${panelBgClass} ${showAtrM ? `border-b ${panelBorderClass}` : ""}`}>
+              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
+                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+              }`}>
                 <span className="text-cyan-400 font-bold">Stochastic Slow</span>
                 <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
                   (하늘: 5,3,3 / 주황: 10,6,6 / 로즈점선: 20,12,12)
@@ -4801,8 +4903,10 @@ export function AvwapChart() {
 
           {/* Panel 7: ATR% Multiple from 50MA (ATR_M) */}
           {showAtrM && (
-            <div className={`w-full relative bg-[#090d16] ${showAdx ? "border-b border-gray-800" : ""}`}>
-              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold text-gray-400 bg-gray-900/60 px-2 py-0.5 rounded border border-gray-800">
+            <div className={`w-full relative ${panelBgClass} ${showAdx ? `border-b ${panelBorderClass}` : ""}`}>
+              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
+                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+              }`}>
                 <span className="text-purple-400 font-bold">ATR_M (from 50MA)</span>
                 <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
                   (7배: 과열/분할익절, 10배: 극단과열/강력익절)
@@ -4814,8 +4918,10 @@ export function AvwapChart() {
 
           {/* Panel 8: ADX & DMI (ADX / +DI / -DI) */}
           {showAdx && (
-            <div className="w-full relative bg-[#090d16]">
-              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold text-gray-400 bg-gray-900/60 px-2 py-0.5 rounded border border-gray-800">
+            <div className={`w-full relative ${panelBgClass}`}>
+              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
+                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+              }`}>
                 <span className="text-amber-400 font-bold">ADX & DMI (14)</span>
                 <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
                   (노랑: ADX 추세강도, 초록: +DI 상승방향성, 빨강: -DI 하락방향성 / 20·25선)

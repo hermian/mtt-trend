@@ -73,6 +73,7 @@ vi.mock("lightweight-charts", () => ({
   })),
   ColorType: { Solid: "solid" },
   CandlestickSeries: "CandlestickSeries",
+  BarSeries: "BarSeries",
   LineSeries: "LineSeries",
   AreaSeries: "AreaSeries",
   BaselineSeries: "BaselineSeries",
@@ -1108,5 +1109,34 @@ describe("AvwapChart Component", () => {
     fireEvent.click(adxBtn);
     expect(adxBtn).not.toHaveClass("line-through");
     expect(screen.getByText("ADX & DMI (14)")).toBeInTheDocument();
+  });
+
+  it("toggles between Candle and HLC Bar chart option and applies light theme", () => {
+    vi.spyOn(useAvwapChartModule, "useAvwapChart").mockReturnValue({
+      data: mockChartData as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    } as any);
+
+    renderWithClient(<AvwapChart />);
+
+    const candleBtn = screen.getByRole("button", { name: "캔들" });
+    const hlcBtn = screen.getByRole("button", { name: "HLC (오닐)" });
+
+    expect(candleBtn).toBeInTheDocument();
+    expect(hlcBtn).toBeInTheDocument();
+    expect(candleBtn).toHaveClass("bg-blue-600");
+
+    // Click HLC Bar option
+    fireEvent.click(hlcBtn);
+
+    expect(hlcBtn).toHaveClass("bg-blue-600");
+    expect(localStorage.getItem("mtt_chart_type")).toBe("hlc");
+
+    // Switching back to candle
+    fireEvent.click(candleBtn);
+    expect(candleBtn).toHaveClass("bg-blue-600");
+    expect(localStorage.getItem("mtt_chart_type")).toBe("candle");
   });
 });

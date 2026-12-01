@@ -33,7 +33,9 @@ const START_YEARS: Record<Exclude<Period, "All">, number> = {
 };
 
 const CLOSE_COLOR = "#f87171";
-const META_COLOR = "#94a3b8"; // date / raw PBR·PER
+const PBR_COLOR = "#38bdf8";
+const PER_COLOR = "#fbbf24";
+const META_COLOR = "#94a3b8"; // date / fallback
 
 const BAND_COLORS = [
   "#64748b",
@@ -75,22 +77,37 @@ function resolveBandKey(
 }
 
 type LegendItem = { label: string; color: string };
+type ValuationFallback = {
+  pbr?: { val: number; date: string };
+  per?: { val: number; date: string };
+};
 
 function buildLegendItems(
   row: ValuationBandPoint,
   mode: ValuationMode,
-  multiples: number[]
+  multiples: number[],
+  fallback?: ValuationFallback
 ): LegendItem[] {
   const items: LegendItem[] = [{ label: row.date, color: META_COLOR }];
   if (row.close != null) {
     items.push({ label: `Close ${row.close.toFixed(2)}`, color: CLOSE_COLOR });
   }
-  if (row.pbr != null) {
-    items.push({ label: `PBR ${row.pbr.toFixed(2)}`, color: META_COLOR });
-  }
-  if (row.per != null) {
-    items.push({ label: `PER ${row.per.toFixed(2)}`, color: META_COLOR });
-  }
+  const pbrLabel =
+    row.pbr != null
+      ? `PBR ${row.pbr.toFixed(2)}`
+      : fallback?.pbr
+        ? `PBR ${fallback.pbr.val.toFixed(2)} (${fallback.pbr.date.slice(5)})`
+        : "PBR -";
+  items.push({ label: pbrLabel, color: PBR_COLOR });
+
+  const perLabel =
+    row.per != null
+      ? `PER ${row.per.toFixed(2)}`
+      : fallback?.per
+        ? `PER ${fallback.per.val.toFixed(2)} (${fallback.per.date.slice(5)})`
+        : "PER -";
+  items.push({ label: perLabel, color: PER_COLOR });
+
   multiples.forEach((m, i) => {
     const key = resolveBandKey(m, row.bands);
     const v = row.bands[key];
@@ -127,13 +144,30 @@ export const ValuationBandChart: React.FC = () => {
 
   const lastHoveredDateRef = useRef<string | null>(null);
 
+  const latestValuationFallback = useMemo<ValuationFallback>(() => {
+    if (!data?.data?.length) return {};
+    let pbr: { val: number; date: string } | undefined;
+    let per: { val: number; date: string } | undefined;
+    for (let i = data.data.length - 1; i >= 0; i--) {
+      const pt = data.data[i];
+      if (!pbr && pt.pbr != null) pbr = { val: pt.pbr, date: pt.date };
+      if (!per && pt.per != null) per = { val: pt.per, date: pt.date };
+      if (pbr && per) break;
+    }
+    return { pbr, per };
+  }, [data]);
+
   const legendItems = useMemo(() => {
     if (!data?.data?.length) return [] as LegendItem[];
-    const row =
-      (hoverDate && dateMap.get(hoverDate)) ||
-      data.data[data.data.length - 1];
-    return buildLegendItems(row, mode, data.multiples);
-  }, [data, mode, hoverDate, dateMap]);
+    const hoveredRow = hoverDate ? dateMap.get(hoverDate) : undefined;
+    const row = hoveredRow || data.data[data.data.length - 1];
+    return buildLegendItems(
+      row,
+      mode,
+      data.multiples,
+      hoveredRow ? undefined : latestValuationFallback
+    );
+  }, [data, mode, hoverDate, dateMap, latestValuationFallback]);
 
   useEffect(() => {
     if (!containerRef.current) return;

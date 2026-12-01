@@ -32,6 +32,7 @@ import {
 } from "./_lib/avwapCalc";
 import { hpFilterSeries, getHpLambdaForInterval } from "@/lib/hpFilter";
 import { calculateMacd, type MacdResult } from "@/lib/macd";
+import { calculateRsi, type RsiResult } from "@/lib/rsi";
 import { calculateMultiStochasticSlow, type MultiStochResult } from "@/lib/stochastic";
 import {
   calculateAtrMultiple,
@@ -45,7 +46,9 @@ import {
   type SupertrendConfig,
 } from "@/lib/supertrend";
 import { SupertrendBandPrimitive, type SupertrendBandItem } from "@/lib/supertrendBandPrimitive";
+import { HlcBarPrimitive, type HlcBarItem } from "@/lib/hlcBarPrimitive";
 import { SupertrendSettingsPopover } from "./SupertrendSettingsPopover";
+import { RsiSettingsPopover } from "./RsiSettingsPopover";
 import { StockNameLink } from "@/components/StockNameLink";
 import { syncTrendStockUrl } from "@/app/_lib/trendTabHref";
 
@@ -235,6 +238,28 @@ export function AvwapChart() {
   const [showBbUpper, setShowBbUpper] = useState(false);
   const [showHp, setShowHp] = useState(true);
   const [showAmount, setShowAmount] = useState(false);
+  const [showRsi, setShowRsi] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_rsi_enabled");
+        if (saved !== null) return JSON.parse(saved);
+      } catch {}
+    }
+    return true;
+  });
+  const [rsiPeriod, setRsiPeriod] = useState<number>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_rsi_period");
+        if (saved !== null) {
+          const parsed = JSON.parse(saved);
+          if (typeof parsed === "number" && parsed >= 1 && parsed <= 100) return parsed;
+        }
+      } catch {}
+    }
+    return 4;
+  });
+  const [showRsiPopover, setShowRsiPopover] = useState(false);
   const [showMacd, setShowMacd] = useState(true);
   const [showStoc, setShowStoc] = useState(true);
   const [showMdd, setShowMdd] = useState<boolean>(() => {
@@ -401,6 +426,7 @@ export function AvwapChart() {
   const selectedLineIdRef = useRef<string | null>(null);
   const mainLinesMapRef = useRef<Map<string, { id: string; name: string; series: ISeriesApi<any>; color: string; defaultWidth: number; defaultLineStyle?: LineStyle }>>(new Map());
   const supertrendBandPrimitiveRef = useRef<SupertrendBandPrimitive | null>(null);
+  const hlcBarPrimitiveRef = useRef<HlcBarPrimitive | null>(null);
   const supertrendUpMarkersRef = useRef<any>(null);
   const supertrendDnMarkersRef = useRef<any>(null);
   const candleMarkersRef = useRef<any>(null);
@@ -658,6 +684,35 @@ export function AvwapChart() {
     return khkLineData[khkLineData.length - 1]?.value ?? null;
   }, [khkLineData]);
 
+  // RSI calculation for current chart points & period
+  const rsiResult = useMemo<RsiResult | null>(() => {
+    if (!chartData?.points || chartData.points.length === 0) return null;
+    const rawPts = chartData.points
+      .map((p) => {
+        const time = toChartTime(p.date);
+        if (!time || p.close == null || !Number.isFinite(p.close)) return null;
+        return { time, close: p.close };
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null);
+    return calculateRsi(rawPts, { period: rsiPeriod });
+  }, [chartData?.points, rsiPeriod]);
+
+  const rsiMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!rsiResult) return map;
+    for (const p of rsiResult.points) {
+      map.set(p.time, p.rsi);
+    }
+    return map;
+  }, [rsiResult]);
+
+  const latestRsiInfo = useMemo(() => {
+    if (!chartData?.points || chartData.points.length === 0) return null;
+    const lastPt = chartData.points[chartData.points.length - 1];
+    const time = toChartTime(lastPt.date) || lastPt.date;
+    return rsiMap.get(time) ?? lastPt.rsi ?? null;
+  }, [chartData?.points, rsiMap]);
+
   // MACD calculation for current chart points
   const macdResult = useMemo<MacdResult | null>(() => {
     if (!chartData?.points || chartData.points.length === 0) return null;
@@ -885,6 +940,24 @@ export function AvwapChart() {
     setShowAnchorManagerModal(false);
   }, []);
 
+  const handleCloseRsi = useCallback(() => {
+    setShowRsiPopover(false);
+  }, []);
+
+  const handleChangeRsiPeriod = useCallback((newPeriod: number) => {
+    setRsiPeriod(newPeriod);
+    try {
+      localStorage.setItem("mtt_rsi_period", JSON.stringify(newPeriod));
+    } catch {}
+  }, []);
+
+  const handleResetRsiDefaults = useCallback(() => {
+    setRsiPeriod(4);
+    try {
+      localStorage.setItem("mtt_rsi_period", JSON.stringify(4));
+    } catch {}
+  }, []);
+
   const handleCloseSupertrend = useCallback(() => {
     setShowSupertrendPopover(false);
   }, []);
@@ -1055,6 +1128,7 @@ export function AvwapChart() {
       anchorSeriesMapRef.current.clear();
       crosshairPriceLinesRef.current.clear();
       supertrendBandPrimitiveRef.current = null;
+      hlcBarPrimitiveRef.current = null;
       supertrendUpMarkersRef.current = null;
       supertrendDnMarkersRef.current = null;
       candleMarkersRef.current = null;
@@ -1332,6 +1406,25 @@ export function AvwapChart() {
         }
       }
 
+      // RSI Panel
+      if (showRsi) {
+        const timeStr = toChartTime(pt.date);
+        const rsiVal = timeStr ? rsiMap.get(timeStr) : undefined;
+        const rsiPl = plMap.get("rsi");
+        if (rsiPl) {
+          if (rsiVal !== undefined) {
+            rsiPl.applyOptions({
+              price: rsiVal,
+              color: "#f59e0b",
+              axisLabelVisible: true,
+              title: "",
+            });
+          } else {
+            rsiPl.applyOptions({ axisLabelVisible: false });
+          }
+        }
+      }
+
       // 5. MACD Panel
       if (showMacd) {
         const timeStr = toChartTime(pt.date);
@@ -1557,6 +1650,9 @@ export function AvwapChart() {
         ...(showAmount
           ? [{ id: "amount", name: `거래대금 (${amountUnitLabel}) & SMA50`, height: 180 }]
           : []),
+        ...(showRsi
+          ? [{ id: "rsi", name: `RSI (${rsiPeriod})`, height: 110 }]
+          : []),
         ...(showMacd
           ? [{ id: "macd", name: "MACD (12, 26, 9)", height: 110 }]
           : []),
@@ -1603,8 +1699,10 @@ export function AvwapChart() {
                   ? { top: 0.02, bottom: 0.02 }
                   : panel.id === "hp_dev"
                     ? { top: 0.08, bottom: 0.08 }
-                    : panel.id === "macd"
-                      ? { top: 0.1, bottom: 0.1 }
+                    : panel.id === "rsi"
+                      ? { top: 0.08, bottom: 0.08 }
+                      : panel.id === "macd"
+                        ? { top: 0.1, bottom: 0.1 }
                       : panel.id === "stoch"
                         ? { top: 0.08, bottom: 0.08 }
                         : panel.id === "atr_m"
@@ -1712,7 +1810,7 @@ export function AvwapChart() {
 
         // 2. Panel: Main Price & AVWAP
         else if (panel.id === "main") {
-          // Candlestick (Up: Red, Down: Blue) or HLC Bar (Up: Black, Down: Red, Open hidden)
+          // Candlestick (Up: Red, Down: Blue) or HLC Bar (Up: Black, Down: Red, custom high-visibility primitive)
           const candleSeries = chartType === "candle"
             ? chart.addSeries(CandlestickSeries, {
                 upColor: "#ef4444",
@@ -1723,15 +1821,21 @@ export function AvwapChart() {
                 wickDownColor: "#3b82f6",
               })
             : chart.addSeries(BarSeries, {
-                upColor: "#000000",
-                downColor: "#ef4444",
-                openVisible: true,
+                upColor: "transparent",
+                downColor: "transparent",
+                openVisible: false,
                 thinBars: false,
+                priceLineColor: "#000000",
               });
           activeSeries.push(candleSeries);
 
           const candleMarkers = createSeriesMarkers(candleSeries, []);
           candleMarkersRef.current = candleMarkers;
+
+          // HLC Custom Bar Primitive (High visibility: thick vertical bar & extended left/right ticks)
+          const hlcBar = new HlcBarPrimitive();
+          candleSeries.attachPrimitive(hlcBar);
+          hlcBarPrimitiveRef.current = hlcBar;
 
           // Supertrend Band Highlighting (Background Shading Primitive)
           const stBand = new SupertrendBandPrimitive();
@@ -2288,6 +2392,69 @@ export function AvwapChart() {
           crosshairPriceLinesRef.current.set("amt_sma", amtSmaHoverLine);
         }
 
+        // RSI Panel
+        else if (panel.id === "rsi") {
+          const rsiFormat = {
+            type: "custom" as const,
+            formatter: (price: number) => price.toFixed(1),
+            minMove: 0.1,
+          };
+
+          const rsiSeries = chart.addSeries(LineSeries, {
+            color: "#f59e0b",
+            lineWidth: 2,
+            lineStyle: LineStyle.Solid,
+            priceFormat: rsiFormat,
+            priceLineVisible: false,
+            lastValueVisible: true,
+          });
+          activeSeries.push(rsiSeries);
+
+          // 70 Overbought level
+          rsiSeries.createPriceLine({
+            price: 70,
+            color: "rgba(239, 68, 68, 0.5)",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            lineVisible: true,
+            axisLabelVisible: true,
+            title: "",
+          });
+
+          // 30 Oversold level
+          rsiSeries.createPriceLine({
+            price: 30,
+            color: "rgba(59, 130, 246, 0.5)",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            lineVisible: true,
+            axisLabelVisible: true,
+            title: "",
+          });
+
+          // 50 Middle level
+          rsiSeries.createPriceLine({
+            price: 50,
+            color: "rgba(100, 116, 139, 0.35)",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            lineVisible: true,
+            axisLabelVisible: false,
+            title: "",
+          });
+
+          const rsiHoverLine = rsiSeries.createPriceLine({
+            price: 0,
+            color: "#f59e0b",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            lineVisible: false,
+            axisLabelVisible: false,
+            title: "",
+          });
+          crosshairPriceLinesRef.current.set("rsi", rsiHoverLine);
+        }
+
         // 5. Panel: MACD (12, 26, 9)
         else if (panel.id === "macd") {
           const macdFormat = {
@@ -2705,7 +2872,7 @@ export function AvwapChart() {
                 volume: matchedPoint.volume,
                 changePct: matchedPoint.change_pct,
               },
-              rsi: matchedPoint.rsi,
+              rsi: rsiMap.get(toChartTime(matchedPoint.date) || matchedPoint.date) ?? matchedPoint.rsi,
               mdd: matchedPoint.mdd,
               dd52w: matchedPoint.dd_52w ?? matchedPoint.h52_chg,
               dd3y: matchedPoint.dd_3y,
@@ -2770,27 +2937,44 @@ export function AvwapChart() {
         const mainSeriesList = seriesRef.current.get("main") || [];
         if (mainSeriesList.length > 0) {
           // Candlestick / HLC Bar (William O'Neil / MarketSmith)
+          const isHlc = chartType === "hlc";
+          const hlcItems: HlcBarItem[] = [];
+
           const candleData = pts
             .map((p, idx) => {
               const time = toChartTime(p.date);
               if (!time) return null;
-              const isHlc = chartType === "hlc";
               const prev = idx > 0 ? pts[idx - 1] : null;
               // 윌리엄 오닐 차트: 전일 종가 대비 상승(검정)/하락(붉은색), C와 O 동일(open = close)
               const isUp = isHlc
                 ? (p.change_pct != null ? p.change_pct >= 0 : (prev ? p.close >= prev.close : (p.open != null ? p.close >= p.open : true)))
                 : (p.open != null ? p.close >= p.open : true);
+              const color = isUp ? "#000000" : "#ef4444";
+              if (isHlc) {
+                hlcItems.push({
+                  time: time as string,
+                  high: p.high,
+                  low: p.low,
+                  close: p.close,
+                  open: p.close,
+                  color,
+                });
+              }
               return {
                 time,
                 open: isHlc ? p.close : p.open,
                 high: p.high,
                 low: p.low,
                 close: p.close,
-                ...(isHlc ? { color: isUp ? "#000000" : "#ef4444" } : {}),
+                ...(isHlc ? { color: "transparent" } : {}),
               };
             })
             .filter((v): v is NonNullable<typeof v> => v !== null);
           mainSeriesList[0].setData(candleData);
+          if (hlcBarPrimitiveRef.current) {
+            hlcBarPrimitiveRef.current.setData(hlcItems);
+            hlcBarPrimitiveRef.current.setVisible(isHlc);
+          }
 
           // MAs
           let seriesIdx = 1;
@@ -3021,6 +3205,14 @@ export function AvwapChart() {
           amtSmaS.setData(linePoints((p) => p.amount_sma50));
         }
 
+        // RSI
+        if (showRsi && rsiResult) {
+          const rsiSeriesList = seriesRef.current.get("rsi") || [];
+          if (rsiSeriesList.length >= 1) {
+            rsiSeriesList[0].setData(rsiResult.series);
+          }
+        }
+
         // 5. MACD (12, 26, 9)
         if (showMacd && macdResult) {
           const macdSeriesList = seriesRef.current.get("macd") || [];
@@ -3059,11 +3251,16 @@ export function AvwapChart() {
           }
         }
 
-        // Initial visible range (show last 250 bars for 1D/1W, or all for 1M/1Y)
+        // Initial visible range (mobile shows fewer bars to preserve IBD-style bar spacing)
         const firstChart = chartsRef.current.values().next().value;
         if (firstChart) {
           const totalBars = pts.length;
-          const displayCount = interval === "1D" ? 252 : interval === "1W" ? 150 : totalBars;
+          const displayCount =
+            interval === "1D"
+              ? (isMobile ? 110 : 252)
+              : interval === "1W"
+              ? (isMobile ? 90 : 150)
+              : totalBars;
           const from = Math.max(0, totalBars - displayCount);
           const to = totalBars + 5;
           firstChart.timeScale().setVisibleLogicalRange({ from, to });
@@ -3080,7 +3277,7 @@ export function AvwapChart() {
     return () => {
       cleanup();
     };
-  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, showVolume, showVixFix, showAmount, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult]);
+  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, showVolume, showVixFix, showAmount, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult]);
 
   // Update dynamic visibility of optional lines without rebuilding charts
   useEffect(() => {
@@ -3317,7 +3514,7 @@ export function AvwapChart() {
       volume: latestPoint.volume,
       changePct: latestPoint.change_pct,
     },
-    rsi: latestPoint.rsi,
+    rsi: latestRsiInfo,
     mdd: latestPoint.mdd,
     dd52w: latestPoint.dd_52w ?? latestPoint.h52_chg,
     dd3y: latestPoint.dd_3y,
@@ -3788,6 +3985,47 @@ export function AvwapChart() {
           >
             거래대금
           </button>
+          {/* RSI Toggle & Settings */}
+          <div className="relative inline-flex items-center">
+            <button
+              onClick={() => {
+                setShowRsi((prev) => {
+                  const next = !prev;
+                  try {
+                    localStorage.setItem("mtt_rsi_enabled", JSON.stringify(next));
+                  } catch {}
+                  return next;
+                });
+              }}
+              className={`px-2.5 py-1 rounded-l-md border font-semibold transition-all ${
+                showRsi
+                  ? "bg-amber-500/20 text-amber-400 border-amber-500/40 shadow-sm"
+                  : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300"
+              }`}
+              title={`클릭하여 RSI(${rsiPeriod}) 패널 표시 ON/OFF`}
+            >
+              RSI({rsiPeriod})
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRsiPopover((prev) => !prev)}
+              className={`px-1.5 py-1 rounded-r-md border-y border-r font-semibold transition-all ${
+                showRsi
+                  ? "bg-amber-500/20 text-amber-400 border-amber-500/40 hover:bg-amber-500/30"
+                  : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300 hover:bg-gray-700"
+              }`}
+              title="RSI 기간 변경"
+            >
+              ⚙
+            </button>
+            <RsiSettingsPopover
+              isOpen={showRsiPopover}
+              onClose={handleCloseRsi}
+              period={rsiPeriod}
+              onChangePeriod={handleChangeRsiPeriod}
+              onResetDefaults={handleResetRsiDefaults}
+            />
+          </div>
           <button
             onClick={() => setShowMacd((prev) => !prev)}
             className={`px-2.5 py-1 rounded-md border font-semibold transition-all ${
@@ -4550,6 +4788,42 @@ export function AvwapChart() {
               </button>
             )}
 
+            {/* RSI */}
+            {activeDisplay.rsi != null && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRsi((prev) => {
+                    const next = !prev;
+                    try {
+                      localStorage.setItem("mtt_rsi_enabled", JSON.stringify(next));
+                    } catch {}
+                    return next;
+                  });
+                }}
+                title={`클릭하여 RSI(${rsiPeriod}) 패널 ${showRsi ? "숨김" : "표시"}`}
+                className={`inline-flex items-center gap-1 transition-opacity cursor-pointer rounded px-0.5 hover:bg-slate-800/60 ${
+                  !showRsi ? "opacity-35 line-through" : "hover:opacity-80"
+                }`}
+              >
+                <span className={showRsi ? "text-amber-400 font-bold" : "text-gray-500 font-bold"}>RSI({rsiPeriod}):</span>
+                <span
+                  className="font-bold"
+                  style={{
+                    color: !showRsi
+                      ? "#6b7280"
+                      : activeDisplay.rsi >= 70
+                      ? "#ef4444"
+                      : activeDisplay.rsi <= 30
+                      ? "#3b82f6"
+                      : "#f59e0b",
+                  }}
+                >
+                  {activeDisplay.rsi.toFixed(1)}
+                </span>
+              </button>
+            )}
+
             {/* MACD */}
             {activeDisplay.macd && (
               <button
@@ -4825,7 +5099,7 @@ export function AvwapChart() {
 
           {/* Panel 3: Volume & VIX Fix */}
           {(showVolume || showVixFix) && (
-            <div className={`w-full relative ${panelBgClass} ${showAmount || showMacd || showStoc || showAtrM ? `border-b ${panelBorderClass}` : ""}`}>
+            <div className={`w-full relative ${panelBgClass} ${showAmount || showRsi || showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>
@@ -4848,7 +5122,7 @@ export function AvwapChart() {
 
           {/* Panel 4: Trading Amount (거래대금) & SMA50 */}
           {showAmount && (
-            <div className={`w-full relative ${panelBgClass} ${showMacd || showStoc || showAtrM ? `border-b ${panelBorderClass}` : ""}`}>
+            <div className={`w-full relative ${panelBgClass} ${showRsi || showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>
@@ -4871,9 +5145,24 @@ export function AvwapChart() {
             </div>
           )}
 
+          {/* Panel: RSI (Relative Strength Index) */}
+          {showRsi && (
+            <div className={`w-full relative ${panelBgClass} ${showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
+              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
+                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+              }`}>
+                <span className="text-amber-400 font-bold">RSI ({rsiPeriod})</span>
+                <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
+                  (70: 과매수, 30: 과매도, 50: 중심선)
+                </span>
+              </div>
+              <div data-chart-id="rsi" className="w-full" />
+            </div>
+          )}
+
           {/* Panel 5: MACD (12, 26, 9) */}
           {showMacd && (
-            <div className={`w-full relative ${panelBgClass} ${showStoc || showAtrM ? `border-b ${panelBorderClass}` : ""}`}>
+            <div className={`w-full relative ${panelBgClass} ${showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>

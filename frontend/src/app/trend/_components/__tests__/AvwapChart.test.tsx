@@ -1139,4 +1139,46 @@ describe("AvwapChart Component", () => {
     expect(candleBtn).toHaveClass("bg-blue-600");
     expect(localStorage.getItem("mtt_chart_type")).toBe("candle");
   });
+
+  it("renders RSI panel by default (ON, default period 4) and allows toggling and changing period", () => {
+    vi.spyOn(useAvwapChartModule, "useAvwapChart").mockReturnValue({
+      data: mockChartData as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    } as any);
+
+    renderWithClient(<AvwapChart />);
+
+    // Default ON: button exists and has active style
+    const rsiToggleBtn = screen.getByRole("button", { name: "RSI(4)" });
+    expect(rsiToggleBtn).toBeInTheDocument();
+    expect(rsiToggleBtn).toHaveClass("text-amber-400");
+
+    // HUD displays RSI(4)
+    expect(screen.getByText("RSI(4):")).toBeInTheDocument();
+
+    // Toggle off
+    fireEvent.click(rsiToggleBtn);
+    expect(rsiToggleBtn).not.toHaveClass("text-amber-400");
+    expect(localStorage.getItem("mtt_rsi_enabled")).toBe("false");
+
+    // Toggle on again
+    fireEvent.click(rsiToggleBtn);
+    expect(rsiToggleBtn).toHaveClass("text-amber-400");
+
+    // Open Settings Popover
+    const rsiSettingsBtn = screen.getByTitle("RSI 기간 변경");
+    fireEvent.click(rsiSettingsBtn);
+
+    expect(screen.getByText("📊 RSI 설정")).toBeInTheDocument();
+
+    // Click preset 14
+    const preset14Btn = screen.getByRole("button", { name: "14" });
+    fireEvent.click(preset14Btn);
+
+    // Verify period updated to 14
+    expect(localStorage.getItem("mtt_rsi_period")).toBe("14");
+    expect(screen.getByRole("button", { name: "RSI(14)" })).toBeInTheDocument();
+  });
 });

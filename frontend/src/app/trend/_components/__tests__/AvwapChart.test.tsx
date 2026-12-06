@@ -1208,4 +1208,65 @@ describe("AvwapChart Component", () => {
     fireEvent.click(resetBtn);
     expect(screen.queryByText("(2024-01-02~)")).not.toBeInTheDocument();
   });
+
+  it("renders Mansfield RS panel for KOSDAQ stock with KOSPI/KOSDAQ toggle, and fixes S&P500 for US / KOSPI for ETF", () => {
+    const spy = vi.spyOn(useAvwapChartModule, "useAvwapChart");
+
+    // 1. KOSDAQ stock -> default KOSPI + KOSPI/KOSDAQ toggle
+    spy.mockImplementation((mkt, _intv, _sym, enabled) => ({
+      data: {
+        ...mockChartData,
+        market: enabled === undefined ? "KOSDAQ" : mkt.toUpperCase(),
+        symbol: enabled === undefined ? "086520" : null,
+        name: enabled === undefined ? "에코프로" : mkt.toUpperCase(),
+      } as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    }));
+
+    const { unmount } = renderWithClient(<AvwapChart />);
+    expect(screen.getByRole("button", { name: "Mansfield RS" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "kospi" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "kosdaq" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "kosdaq" }));
+    expect(screen.getByRole("button", { name: "kosdaq" })).toHaveClass("bg-blue-600");
+    unmount();
+
+    // 2. US stock -> S&P500 fixed (no kospi/kosdaq toggle)
+    spy.mockImplementation((_mkt, _intv, _sym, enabled) => ({
+      data: {
+        ...mockChartData,
+        market: enabled === undefined ? "NASDAQ" : "SP500",
+        symbol: enabled === undefined ? "AAPL" : null,
+        name: enabled === undefined ? "Apple" : "S&P 500",
+      } as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    }));
+
+    const res2 = renderWithClient(<AvwapChart />);
+    expect(screen.getAllByText("S&P500").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByRole("button", { name: "kosdaq" })).not.toBeInTheDocument();
+    res2.unmount();
+
+    // 3. KR ETF -> KOSPI fixed
+    spy.mockImplementation((_mkt, _intv, _sym, enabled) => ({
+      data: {
+        ...mockChartData,
+        market: enabled === undefined ? "ETF" : "KOSPI",
+        symbol: enabled === undefined ? "122630" : null,
+        name: enabled === undefined ? "KODEX 레버리지" : "KOSPI",
+      } as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    }));
+
+    renderWithClient(<AvwapChart />);
+    expect(screen.getAllByText("KOSPI").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByRole("button", { name: "kosdaq" })).not.toBeInTheDocument();
+  });
 });

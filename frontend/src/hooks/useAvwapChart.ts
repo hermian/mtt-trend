@@ -4,11 +4,13 @@ import { api, AvwapChartResponse, StockSearchResult } from "@/lib/api";
 export const useAvwapChart = (
   market: string = "kospi",
   interval: string = "1D",
-  symbol?: string | null
+  symbol?: string | null,
+  enabled: boolean = true
 ) => {
   return useQuery<AvwapChartResponse>({
     queryKey: ["avwapChart", market, interval, symbol || ""],
     queryFn: () => api.getAvwapChartData(market, interval, symbol),
+    enabled,
     staleTime: 60 * 1000,
   });
 };

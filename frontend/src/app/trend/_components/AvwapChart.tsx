@@ -49,6 +49,7 @@ import { SupertrendBandPrimitive, type SupertrendBandItem } from "@/lib/supertre
 import { HlcBarPrimitive, type HlcBarItem } from "@/lib/hlcBarPrimitive";
 import { SupertrendSettingsPopover } from "./SupertrendSettingsPopover";
 import { RsiSettingsPopover } from "./RsiSettingsPopover";
+import { AvwapStartDatePopover } from "./AvwapStartDatePopover";
 import { StockNameLink } from "@/components/StockNameLink";
 import { syncTrendStockUrl } from "@/app/_lib/trendTabHref";
 
@@ -260,6 +261,10 @@ export function AvwapChart() {
     return 4;
   });
   const [showRsiPopover, setShowRsiPopover] = useState(false);
+  const [chartStartDate, setChartStartDate] = useState<string>("");
+  const chartStartDateRef = useRef<string>("");
+  chartStartDateRef.current = chartStartDate;
+  const [showStartDatePopover, setShowStartDatePopover] = useState(false);
   const [showMacd, setShowMacd] = useState(true);
   const [showStoc, setShowStoc] = useState(true);
   const [showMdd, setShowMdd] = useState<boolean>(() => {
@@ -1687,6 +1692,7 @@ export function AvwapChart() {
             visible: index === panels.length - 1,
             borderColor: isLight ? "#cbd5e1" : "#334155",
             rightOffset: 15,
+            minBarSpacing: 0.01,
             barSpacing: interval === "1D" ? 6 : interval === "1W" ? 10 : interval === "1M" ? 14 : interval === "1Q" ? 18 : 20,
           },
           rightPriceScale: {
@@ -3251,17 +3257,24 @@ export function AvwapChart() {
           }
         }
 
-        // Initial visible range (mobile shows fewer bars to preserve IBD-style bar spacing)
+        // Initial visible range (respect custom chartStartDate if set; mobile shows fewer bars to preserve IBD-style bar spacing)
         const firstChart = chartsRef.current.values().next().value;
         if (firstChart) {
           const totalBars = pts.length;
-          const displayCount =
-            interval === "1D"
-              ? (isMobile ? 110 : 252)
-              : interval === "1W"
-              ? (isMobile ? 90 : 150)
-              : totalBars;
-          const from = Math.max(0, totalBars - displayCount);
+          const customStart = chartStartDateRef.current;
+          let from: number;
+          if (customStart) {
+            const foundIdx = pts.findIndex((p) => (toChartTime(p.date) || p.date) >= customStart);
+            from = foundIdx >= 0 ? foundIdx : Math.max(0, totalBars - 10);
+          } else {
+            const displayCount =
+              interval === "1D"
+                ? (isMobile ? 110 : 252)
+                : interval === "1W"
+                ? (isMobile ? 90 : 150)
+                : totalBars;
+            from = Math.max(0, totalBars - displayCount);
+          }
           const to = totalBars + 5;
           firstChart.timeScale().setVisibleLogicalRange({ from, to });
         }
@@ -3481,6 +3494,48 @@ export function AvwapChart() {
 
     mddSeriesList[0].setData(linePoints(getDrawdown));
   }, [ddPeriod, chartData]);
+
+  // Apply chart visible start date without rebuilding charts
+  const applyChartStartDate = useCallback(
+    (nextStartDate: string) => {
+      setChartStartDate(nextStartDate);
+      const pts = chartData?.points;
+      const firstChart = chartsRef.current.values().next().value;
+      if (!pts || pts.length === 0 || !firstChart) return;
+      const totalBars = pts.length;
+      let from: number;
+      if (nextStartDate) {
+        const foundIdx = pts.findIndex((p) => (toChartTime(p.date) || p.date) >= nextStartDate);
+        from = foundIdx >= 0 ? foundIdx : Math.max(0, totalBars - 10);
+      } else {
+        const displayCount =
+          interval === "1D"
+            ? (isMobile ? 110 : 252)
+            : interval === "1W"
+            ? (isMobile ? 90 : 150)
+            : totalBars;
+        from = Math.max(0, totalBars - displayCount);
+      }
+      const to = totalBars + 5;
+      isSyncingRef.current = true;
+      chartsRef.current.forEach((c) => {
+        try {
+          c.timeScale().setVisibleLogicalRange({ from, to });
+          c.priceScale("right").applyOptions({ autoScale: true });
+        } catch {}
+      });
+      isSyncingRef.current = false;
+    },
+    [chartData?.points, interval, isMobile]
+  );
+
+  const handleCloseStartDatePopover = useCallback(() => {
+    setShowStartDatePopover(false);
+  }, []);
+
+  const handleResetStartDate = useCallback(() => {
+    applyChartStartDate("");
+  }, [applyChartStartDate]);
 
   // Update Y-axis price scale mode (log vs linear) dynamically
   useEffect(() => {
@@ -4314,12 +4369,13 @@ export function AvwapChart() {
 
 
       {/* ── 3. Realtime Status / HUD Header ── */}
-      <div
-        data-testid="avwap-hud-container"
-        className={`bg-gray-900/30 px-3 sm:px-4 py-1 sm:py-1.5 border-b border-gray-800/40 text-[11px] sm:text-xs font-mono flex items-start justify-between gap-2 text-gray-400 leading-tight sm:leading-normal transition-all ${
-          isLegendExpanded ? "min-h-[28px]" : "h-[28px] sm:h-[30px] overflow-hidden"
-        }`}
-      >
+      <div className="relative">
+        <div
+          data-testid="avwap-hud-container"
+          className={`bg-gray-900/30 px-3 sm:px-4 py-1 sm:py-1.5 border-b border-gray-800/40 text-[11px] sm:text-xs font-mono flex items-start justify-between gap-2 text-gray-400 leading-tight sm:leading-normal transition-all ${
+            isLegendExpanded ? "min-h-[28px]" : "h-[28px] sm:h-[30px] overflow-hidden"
+          }`}
+        >
         <div
           data-testid="avwap-hud-content"
           className={`flex items-center gap-x-2.5 sm:gap-x-4 gap-y-0.5 sm:gap-y-1 min-w-0 ${
@@ -4373,7 +4429,28 @@ export function AvwapChart() {
 
         {activeDisplay && (
           <>
-            <span className="text-blue-400 font-bold shrink-0">{activeDisplay.time}</span>
+            <button
+              type="button"
+              onClick={() => setShowStartDatePopover((prev) => !prev)}
+              title={
+                chartStartDate
+                  ? `시작일: ${chartStartDate} (클릭하여 차트 시작일 변경)`
+                  : "클릭하여 차트 시작일(캘린더) 지정"
+              }
+              className={`inline-flex items-center gap-1 font-bold shrink-0 rounded px-1 py-0.5 transition-colors cursor-pointer ${
+                chartStartDate
+                  ? "bg-blue-500/20 text-blue-300 border border-blue-500/40 hover:bg-blue-500/30"
+                  : "text-blue-400 hover:bg-blue-500/15 hover:text-blue-300"
+              }`}
+            >
+              <span>{activeDisplay.time}</span>
+              <span className="text-[10px] opacity-80">📅</span>
+              {chartStartDate && (
+                <span className="text-[10px] text-amber-300 font-normal">
+                  ({chartStartDate}~)
+                </span>
+              )}
+            </button>
             {activeDisplay.ohlc && (
               isLegendExpanded ? (
                 <span className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
@@ -4941,6 +5018,16 @@ export function AvwapChart() {
           <span>{isLegendExpanded ? "접기 ▲" : "더보기 ▼"}</span>
         </button>
       </div>
+      <AvwapStartDatePopover
+        isOpen={showStartDatePopover}
+        onClose={handleCloseStartDatePopover}
+        startDate={chartStartDate}
+        minDate={chartData?.points?.[0]?.date ? (toChartTime(chartData.points[0].date) || chartData.points[0].date) : ""}
+        maxDate={chartData?.points?.length ? (toChartTime(chartData.points[chartData.points.length - 1].date) || chartData.points[chartData.points.length - 1].date) : ""}
+        onSelectDate={applyChartStartDate}
+        onReset={handleResetStartDate}
+      />
+    </div>
 
       {/* ── 4. Main Chart Canvas Area ── */}
       <div className={`flex-1 relative overflow-hidden ${isLight ? "bg-gray-100" : "bg-gray-950"}`}>

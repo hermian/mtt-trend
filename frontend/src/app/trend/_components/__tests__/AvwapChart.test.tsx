@@ -1181,4 +1181,31 @@ describe("AvwapChart Component", () => {
     expect(localStorage.getItem("mtt_rsi_period")).toBe("14");
     expect(screen.getByRole("button", { name: "RSI(14)" })).toBeInTheDocument();
   });
+
+  it("opens start date calendar popover when clicking date next to target name and sets visible start date", () => {
+    vi.spyOn(useAvwapChartModule, "useAvwapChart").mockReturnValue({
+      data: mockChartData as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    } as any);
+
+    renderWithClient(<AvwapChart />);
+
+    const dateBtn = screen.getByTitle("클릭하여 차트 시작일(캘린더) 지정");
+    expect(dateBtn).toBeInTheDocument();
+
+    fireEvent.click(dateBtn);
+    expect(screen.getByTestId("avwap-start-date-popover")).toBeInTheDocument();
+
+    const dateInput = screen.getByLabelText("시작일") as HTMLInputElement;
+    fireEvent.change(dateInput, { target: { value: "2024-01-02" } });
+
+    expect(screen.getByText("(2024-01-02~)")).toBeInTheDocument();
+
+    // Reset start date
+    const resetBtn = screen.getByRole("button", { name: "기본 보기 초기화" });
+    fireEvent.click(resetBtn);
+    expect(screen.queryByText("(2024-01-02~)")).not.toBeInTheDocument();
+  });
 });

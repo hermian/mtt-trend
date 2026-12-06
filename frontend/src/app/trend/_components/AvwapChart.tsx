@@ -47,6 +47,7 @@ import {
 } from "@/lib/supertrend";
 import { SupertrendBandPrimitive, type SupertrendBandItem } from "@/lib/supertrendBandPrimitive";
 import { HlcBarPrimitive, type HlcBarItem } from "@/lib/hlcBarPrimitive";
+import { MonthlyGridPrimitive, type MonthlyGridItem } from "@/lib/monthlyGridPrimitive";
 import { SupertrendSettingsPopover } from "./SupertrendSettingsPopover";
 import { RsiSettingsPopover } from "./RsiSettingsPopover";
 import { AvwapStartDatePopover } from "./AvwapStartDatePopover";
@@ -432,6 +433,7 @@ export function AvwapChart() {
   const mainLinesMapRef = useRef<Map<string, { id: string; name: string; series: ISeriesApi<any>; color: string; defaultWidth: number; defaultLineStyle?: LineStyle }>>(new Map());
   const supertrendBandPrimitiveRef = useRef<SupertrendBandPrimitive | null>(null);
   const hlcBarPrimitiveRef = useRef<HlcBarPrimitive | null>(null);
+  const monthlyGridPrimitivesRef = useRef<MonthlyGridPrimitive[]>([]);
   const supertrendUpMarkersRef = useRef<any>(null);
   const supertrendDnMarkersRef = useRef<any>(null);
   const candleMarkersRef = useRef<any>(null);
@@ -1134,6 +1136,7 @@ export function AvwapChart() {
       crosshairPriceLinesRef.current.clear();
       supertrendBandPrimitiveRef.current = null;
       hlcBarPrimitiveRef.current = null;
+      monthlyGridPrimitivesRef.current = [];
       supertrendUpMarkersRef.current = null;
       supertrendDnMarkersRef.current = null;
       candleMarkersRef.current = null;
@@ -1685,7 +1688,7 @@ export function AvwapChart() {
             textColor: isLight ? "#475569" : "#94a3b8",
           },
           grid: {
-            vertLines: { color: isLight ? "#f1f5f9" : "#1e293b" },
+            vertLines: { visible: interval !== "1D", color: isLight ? "#f1f5f9" : "#1e293b" },
             horzLines: { color: isLight ? "#f1f5f9" : "#1e293b" },
           },
           timeScale: {
@@ -2813,6 +2816,15 @@ export function AvwapChart() {
 
         seriesRef.current.set(panel.id, activeSeries);
 
+        // Monthly vertical separator lines on 1D chart
+        if (interval === "1D" && activeSeries.length > 0) {
+          const monthlyGrid = new MonthlyGridPrimitive();
+          monthlyGrid.setLightTheme(isLight);
+          monthlyGrid.setProminent(panel.id === "main");
+          activeSeries[0].attachPrimitive(monthlyGrid);
+          monthlyGridPrimitivesRef.current.push(monthlyGrid);
+        }
+
         // TimeScale sync & dynamic vertical autoScale on scroll/pan
         chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
           if (!range) return;
@@ -2928,6 +2940,23 @@ export function AvwapChart() {
       // Populate data into series
       const pts = chartData.points;
       if (pts.length > 0) {
+        if (interval === "1D" && monthlyGridPrimitivesRef.current.length > 0) {
+          const monthItems: MonthlyGridItem[] = [];
+          let prevMonth = "";
+          for (const p of pts) {
+            const t = toChartTime(p.date);
+            if (!t) continue;
+            const ym = t.slice(0, 7);
+            if (prevMonth && ym !== prevMonth) {
+              monthItems.push({ time: t, isYearStart: t.slice(5, 7) === "01" });
+            }
+            prevMonth = ym;
+          }
+          for (const mg of monthlyGridPrimitivesRef.current) {
+            mg.setData(monthItems);
+            mg.setVisible(true);
+          }
+        }
         // 1. MDD / Drawdown
         const mddSeriesList = seriesRef.current.get("mdd") || [];
         if (mddSeriesList[0]) {

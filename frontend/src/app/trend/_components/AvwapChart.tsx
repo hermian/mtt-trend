@@ -91,6 +91,21 @@ export const MARKET_BUTTONS: { id: AvwapMarket; label: string }[] = [
   { id: "sox", label: "SOX" },
 ];
 
+type KrMansfieldBenchmark = "kospi" | "kosdaq" | "sp500" | "nasdaq100" | "sox";
+const KR_BENCHMARK_OPTIONS: { id: KrMansfieldBenchmark; label: string }[] = [
+  { id: "kospi", label: "KOSPI" },
+  { id: "kosdaq", label: "KOSDAQ" },
+  { id: "sp500", label: "S&P500" },
+  { id: "nasdaq100", label: "NDX" },
+  { id: "sox", label: "SOX" },
+];
+
+function formatBenchmarkLabel(bm: string): string {
+  if (bm === "sp500") return "S&P500";
+  if (bm === "nasdaq100") return "NDX";
+  return bm.toUpperCase();
+}
+
 function toDimColor(hexOrRgb: string, alpha: number = 0.5): string {
   if (!hexOrRgb) return `rgba(148, 163, 184, ${alpha})`;
   if (hexOrRgb.startsWith("#")) {
@@ -189,19 +204,17 @@ export function AvwapChart() {
     }
     return true;
   });
-  const [krBenchmarkChoice, setKrBenchmarkChoice] = useState<"kospi" | "kosdaq">("kospi");
+  const [krBenchmarkChoice, setKrBenchmarkChoice] = useState<KrMansfieldBenchmark>("kospi");
   const { data: chartData, isLoading, error } = useAvwapChart(chartMarket, interval, symbol);
   const queryClient = useQueryClient();
 
   const isAssetSymbol = !!chartData?.symbol;
   const rawAssetMarket = (chartData?.market || "").toUpperCase();
   const isUsAsset = ["NASDAQ", "NYSE", "AMEX", "US", "US_ETF", "ETF_US"].includes(rawAssetMarket);
-  const isKosdaqAsset = rawAssetMarket === "KOSDAQ";
-  const effectiveBenchmark: "kospi" | "kosdaq" | "sp500" = isUsAsset
+  const effectiveBenchmark: KrMansfieldBenchmark = isUsAsset
     ? "sp500"
-    : isKosdaqAsset
-    ? krBenchmarkChoice
-    : "kospi";
+    : krBenchmarkChoice;
+  const effectiveBenchmarkLabel = formatBenchmarkLabel(effectiveBenchmark);
   const { data: benchmarkChartData } = useAvwapChart(
     effectiveBenchmark,
     interval,
@@ -1743,7 +1756,7 @@ export function AvwapChart() {
       const panels = [
         ...(showMdd ? [{ id: "mdd", name: "MDD (%)", height: 90 }] : []),
         ...(isAssetSymbol && showMansfield
-          ? [{ id: "mansfield", name: `Mansfield RS (${effectiveBenchmark.toUpperCase()})`, height: 180 }]
+          ? [{ id: "mansfield", name: `Mansfield RS (${effectiveBenchmarkLabel})`, height: 180 }]
           : []),
         { id: "main", name: `${targetTitle} 주가 & AVWAP`, height: isMobile ? 360 : 550 },
         ...(showHp ? [{ id: "hp_dev", name: "HP 이탈도 (%)", height: 90 }] : []),
@@ -4125,6 +4138,26 @@ export function AvwapChart() {
 
         {/* Right: Quick Anchor & Indicator Toggles */}
         <div className="flex items-center gap-2 flex-wrap text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setShowMdd((prev) => {
+                const next = !prev;
+                try {
+                  localStorage.setItem("mtt_mdd_enabled", JSON.stringify(next));
+                } catch {}
+                return next;
+              });
+            }}
+            className={`px-2.5 py-1 rounded-md border font-semibold transition-all ${
+              showMdd
+                ? "bg-sky-500/20 text-sky-400 border-sky-500/40 shadow-sm"
+                : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300"
+            }`}
+            title="클릭하여 낙폭(MDD) 패널 표시 ON/OFF"
+          >
+            MDD
+          </button>
           {isAssetSymbol && (
             <button
               type="button"
@@ -4142,7 +4175,7 @@ export function AvwapChart() {
                   ? "bg-blue-500/20 text-blue-400 border-blue-500/40 shadow-sm"
                   : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300"
               }`}
-              title={`클릭하여 Mansfield RS(${effectiveBenchmark.toUpperCase()}) 패널 표시 ON/OFF`}
+              title={`클릭하여 Mansfield RS(${effectiveBenchmarkLabel}) 패널 표시 ON/OFF`}
             >
               Mansfield RS
             </button>
@@ -5092,7 +5125,7 @@ export function AvwapChart() {
                 }`}
               >
                 <span className={showMansfield ? "text-blue-400 font-bold" : "text-gray-500 font-bold"}>
-                  RS({effectiveBenchmark === "sp500" ? "S&P500" : effectiveBenchmark.toUpperCase()}):
+                  RS({effectiveBenchmarkLabel}):
                 </span>
                 <span
                   className="font-bold"
@@ -5303,7 +5336,7 @@ export function AvwapChart() {
 
           {/* Panel 1: Drawdown / MDD */}
           {showMdd && (
-            <div className={`w-full relative border-b ${panelBorderClass} ${panelBgClass}`}>
+            <div className={`w-full shrink-0 relative border-b ${panelBorderClass} ${panelBgClass}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 px-2 py-0.5 rounded border backdrop-blur-sm shadow-sm ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-800" : "bg-gray-900/80 border-gray-800 text-gray-300"
               }`}>
@@ -5352,25 +5385,25 @@ export function AvwapChart() {
 
           {/* Panel 1.5: Mansfield RS vs Benchmark Index (Stocks/ETFs only) */}
           {isAssetSymbol && showMansfield && (
-            <div className={`w-full relative border-b ${panelBorderClass} ${panelBgClass}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-2 text-[11px] font-bold px-2 py-0.5 rounded border ${
+            <div className={`w-full shrink-0 relative border-b ${panelBorderClass} ${panelBgClass}`}>
+              <div className={`absolute top-1.5 left-3 z-10 flex flex-wrap items-center gap-2 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/70 border-gray-800 text-gray-300"
               }`}>
                 <span className="text-blue-400">Mansfield RS</span>
-                {isKosdaqAsset ? (
+                {!isUsAsset ? (
                   <div className="inline-flex items-center bg-gray-800/80 rounded p-0.5 border border-gray-700/70">
-                    {(["kospi", "kosdaq"] as const).map((bm) => (
+                    {KR_BENCHMARK_OPTIONS.map((bm) => (
                       <button
-                        key={bm}
+                        key={bm.id}
                         type="button"
-                        onClick={() => setKrBenchmarkChoice(bm)}
-                        className={`px-1.5 py-0.5 text-[10px] font-bold uppercase rounded transition-colors ${
-                          krBenchmarkChoice === bm
+                        onClick={() => setKrBenchmarkChoice(bm.id)}
+                        className={`px-1.5 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                          krBenchmarkChoice === bm.id
                             ? "bg-blue-600 text-white shadow-sm"
                             : "text-gray-400 hover:text-gray-200"
                         }`}
                       >
-                        {bm}
+                        {bm.label}
                       </button>
                     ))}
                   </div>
@@ -5378,19 +5411,16 @@ export function AvwapChart() {
                   <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
                     isLight ? "bg-gray-100 text-gray-700 border border-gray-300" : "bg-gray-800 text-gray-300 border border-gray-700"
                   }`}>
-                    {effectiveBenchmark === "sp500" ? "S&P500" : "KOSPI"}
+                    S&amp;P500
                   </span>
                 )}
-                <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
-                  (파랑: Mansfield RS, 회색: 지수 종가, 점선: 0)
-                </span>
               </div>
               <div data-chart-id="mansfield" className="w-full" />
             </div>
           )}
 
           {/* Panel 2: Main Candlestick & AVWAP */}
-          <div className={`w-full relative border-b ${panelBorderClass} ${panelBgClass}`}>
+          <div className={`w-full shrink-0 relative border-b ${panelBorderClass} ${panelBgClass}`}>
             <div className={`absolute top-2 left-3 z-10 flex items-center gap-2 text-xs font-bold px-2.5 py-1 rounded border backdrop-blur-sm ${
               isLight ? "bg-white/90 border-gray-300 text-gray-800 shadow-sm" : "bg-gray-900/70 border-gray-700/80 text-gray-300"
             }`}>
@@ -5458,7 +5488,7 @@ export function AvwapChart() {
 
           {/* Panel HP: HP Deviation (이탈도) */}
           {showHp && (
-            <div className={`w-full relative border-b ${panelBorderClass} ${panelBgClass}`}>
+            <div className={`w-full shrink-0 relative border-b ${panelBorderClass} ${panelBgClass}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>
@@ -5471,7 +5501,7 @@ export function AvwapChart() {
 
           {/* Panel 3: Volume & VIX Fix */}
           {(showVolume || showVixFix) && (
-            <div className={`w-full relative ${panelBgClass} ${showAmount || showRsi || showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
+            <div className={`w-full shrink-0 relative ${panelBgClass} ${showAmount || showRsi || showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>
@@ -5494,7 +5524,7 @@ export function AvwapChart() {
 
           {/* Panel 4: Trading Amount (거래대금) & SMA50 */}
           {showAmount && (
-            <div className={`w-full relative ${panelBgClass} ${showRsi || showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
+            <div className={`w-full shrink-0 relative ${panelBgClass} ${showRsi || showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>
@@ -5519,7 +5549,7 @@ export function AvwapChart() {
 
           {/* Panel: RSI (Relative Strength Index) */}
           {showRsi && (
-            <div className={`w-full relative ${panelBgClass} ${showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
+            <div className={`w-full shrink-0 relative ${panelBgClass} ${showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>
@@ -5534,7 +5564,7 @@ export function AvwapChart() {
 
           {/* Panel 5: MACD (12, 26, 9) */}
           {showMacd && (
-            <div className={`w-full relative ${panelBgClass} ${showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
+            <div className={`w-full shrink-0 relative ${panelBgClass} ${showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>
@@ -5549,7 +5579,7 @@ export function AvwapChart() {
 
           {/* Panel 6: Stochastic Slow (5,3,3 / 10,6,6 / 20,12,12) */}
           {showStoc && (
-            <div className={`w-full relative ${panelBgClass} ${showAtrM ? `border-b ${panelBorderClass}` : ""}`}>
+            <div className={`w-full shrink-0 relative ${panelBgClass} ${showAtrM ? `border-b ${panelBorderClass}` : ""}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>
@@ -5564,7 +5594,7 @@ export function AvwapChart() {
 
           {/* Panel 7: ATR% Multiple from 50MA (ATR_M) */}
           {showAtrM && (
-            <div className={`w-full relative ${panelBgClass} ${showAdx ? `border-b ${panelBorderClass}` : ""}`}>
+            <div className={`w-full shrink-0 relative ${panelBgClass} ${showAdx ? `border-b ${panelBorderClass}` : ""}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>
@@ -5579,7 +5609,7 @@ export function AvwapChart() {
 
           {/* Panel 8: ADX & DMI (ADX / +DI / -DI) */}
           {showAdx && (
-            <div className={`w-full relative ${panelBgClass}`}>
+            <div className={`w-full shrink-0 relative ${panelBgClass}`}>
               <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
                 isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
               }`}>

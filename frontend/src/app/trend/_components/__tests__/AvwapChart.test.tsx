@@ -1378,4 +1378,57 @@ describe("AvwapChart Component", () => {
     expect(localStorage.getItem("mtt_avwap_kr_source")).toBe("marcap");
     localStorage.removeItem("mtt_avwap_kr_source");
   });
+
+  it("1D에서 21EMA 상승, 종가>21EMA, 10SMA>21EMA 조건 충족 시 붉은색 강세 깜빡임 박스를 표시한다", () => {
+    const basePt = mockChartData.points[0];
+    // 실제 1D 응답처럼 ma에 SMA_10이 없는 상태로 10봉 이상 구성
+    const mkPt = (date: string, close: number, ema21: number) => ({
+      ...basePt,
+      date,
+      close,
+      ma: { ...basePt.ma, EMA_21: ema21, SMA_10: undefined },
+    });
+    const warmup = Array.from({ length: 8 }, (_, k) =>
+      mkPt(`2024-01-${String(k + 1).padStart(2, "0")}`, 100, 95)
+    );
+
+    const spy = vi.spyOn(useAvwapChartModule, "useAvwapChart").mockReturnValue({
+      data: {
+        ...mockChartData,
+        points: [
+          ...warmup,
+          mkPt("2024-01-10", 102, 96),   // Δema = +1
+          mkPt("2024-01-11", 105, 98),   // Δema = +2 (> +1 > 0), close 105 > 98, sma10 100.7 > 98
+        ],
+      } as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    const { unmount } = renderWithClient(<AvwapChart />);
+    const badge = screen.getByText(/강세/);
+    expect(badge).toBeInTheDocument();
+    expect(badge.className).toContain("animate-pulse");
+    expect(badge.className).toContain("border-red-500");
+    unmount();
+
+    // 21EMA 하락 (ema21[-1] <= ema21[-2]) -> 미표시
+    spy.mockReturnValue({
+      data: {
+        ...mockChartData,
+        points: [
+          ...warmup,
+          mkPt("2024-01-10", 102, 99),
+          mkPt("2024-01-11", 105, 98),   // Δema = -1 (<= 0)
+        ],
+      } as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    renderWithClient(<AvwapChart />);
+    expect(screen.queryByText(/강세/)).not.toBeInTheDocument();
+  });
 });

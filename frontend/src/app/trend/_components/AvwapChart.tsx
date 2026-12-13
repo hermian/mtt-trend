@@ -3873,6 +3873,37 @@ export function AvwapChart() {
     ftdStatus: latestPoint.ftd_status,
   } : null);
 
+  // 1D 강세 조건 (호버 시 해당 봉, 미호버 시 최신 봉 기준)
+  // 1) 21EMA 상승 (ema21[i] > ema21[i-1]), 2) 종가 > 21EMA, 3) 10SMA > 21EMA
+  // (1D 백엔드 ma 에는 SMA_10 이 없으므로 최근 10개 종가 평균으로 직접 계산)
+  const bullishAccelDates = useMemo(() => {
+    const dates = new Set<string>();
+    const pts = chartData?.points;
+    if (interval !== "1D" || !pts || pts.length < 2) return dates;
+    let sum10 = 0;
+    for (let i = 0; i < pts.length; i++) {
+      sum10 += pts[i].close;
+      if (i >= 10) sum10 -= pts[i - 10].close;
+      if (i < 1) continue;
+      const ema0 = pts[i].ma?.EMA_21;
+      const ema1 = pts[i - 1].ma?.EMA_21;
+      const sma10 = i >= 9 ? sum10 / 10 : pts[i].ma?.SMA_10;
+      const close = pts[i].close;
+      if (
+        typeof ema0 === "number" &&
+        typeof ema1 === "number" &&
+        typeof sma10 === "number" &&
+        typeof close === "number" &&
+        ema0 > ema1 &&
+        close > ema0 &&
+        sma10 > ema0
+      ) {
+        dates.add(pts[i].date);
+      }
+    }
+    return dates;
+  }, [chartData?.points, interval]);
+
   const formatAmountValue = (val: number | null | undefined) => {
     if (val === null || val === undefined) return "";
     const unit = chartData?.amount_unit || "조원";
@@ -4960,6 +4991,14 @@ export function AvwapChart() {
                   </span>
                 )}
               </button>
+            )}
+            {interval === "1D" && activeDisplay.time && bullishAccelDates.has(activeDisplay.time) && (
+              <span
+                title="강세: 21EMA 상승 (ema21[-1] > ema21[-2]), 종가 > 21EMA, 10SMA > 21EMA"
+                className="px-1.5 py-0.5 rounded font-bold text-[10px] sm:text-[11px] border bg-red-950/90 text-red-200 border-red-500 animate-pulse shrink-0"
+              >
+                🔥 강세
+              </span>
             )}
 
             {/* Trading Amount (거래대금) */}

@@ -1,15 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, AvwapChartResponse, StockSearchResult } from "@/lib/api";
+import { api, AvwapChartResponse, KrPriceSource, StockSearchResult } from "@/lib/api";
 
 export const useAvwapChart = (
   market: string = "kospi",
   interval: string = "1D",
   symbol?: string | null,
-  enabled: boolean = true
+  enabled: boolean = true,
+  source: KrPriceSource = "stock_price"
 ) => {
   return useQuery<AvwapChartResponse>({
-    queryKey: ["avwapChart", market, interval, symbol || ""],
-    queryFn: () => api.getAvwapChartData(market, interval, symbol),
+    queryKey: ["avwapChart", market, interval, symbol || "", source],
+    queryFn: () => api.getAvwapChartData(market, interval, symbol, source),
     enabled,
     staleTime: 60 * 1000,
   });

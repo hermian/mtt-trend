@@ -863,10 +863,11 @@ export const api = {
   getAvwapChartData: async (
     market: string = "kospi",
     interval: string = "1D",
-    symbol?: string | null
+    symbol?: string | null,
+    source: KrPriceSource = "stock_price"
   ): Promise<AvwapChartResponse> => {
     const { data } = await apiClient.get<AvwapChartResponse>("/api/charts/avwap", {
-      params: { market, interval, symbol: symbol || undefined },
+      params: { market, interval, symbol: symbol || undefined, source },
     });
     return data;
   },
@@ -1098,7 +1099,11 @@ export interface AvwapChartResponse {
   points: AvwapPoint[];
   anchors: AvwapAnchorSeries[];
   preset_dates: string[];
+  source?: KrPriceSource | null;
 }
+
+// 국내 개별주 AVWAP 가격 DB (선택 소스 우선, 없으면 백엔드가 나머지로 fallback)
+export type KrPriceSource = "stock_price" | "marcap";
 
 // Supply Demand (AVWAP 수급) Types
 export interface SupplyDemandSumPeriod {

@@ -178,14 +178,14 @@ _US_ETF_MASTER_CACHE: Optional[List[Tuple[str, str, str, str]]] = None
 _AVWAP_MIN_DATE = "2000-01-01"
 
 
-def _marcap_query_df(sql: str, params: list):
-    """marcap.duckdb 에서 읽기 전용 조회 후 DataFrame 을 반환합니다.
+def _marcap_query_df(sql: str, params: list, db_path: str = "~/.cache/db/marcap.duckdb"):
+    """duckdb 파일(기본 marcap.duckdb)에서 읽기 전용 조회 후 DataFrame 을 반환합니다.
 
     DuckDB 는 파일 기반 임베디드 DB 이므로, 읽기 전용 커넥션이라도 상시 열어두면
     외부 배치 파이프라인(imarcap_script_pl.sh)의 배타적 쓰기 락 획득이 차단됩니다.
     따라서 쿼리 단위로 연결하고 즉시 닫습니다. (connect 비용은 ~10ms 수준)
     """
-    m_path = os.path.expanduser("~/.cache/db/marcap.duckdb")
+    m_path = os.path.expanduser(db_path)
     if not os.path.exists(m_path):
         return None
     try:
@@ -195,8 +195,28 @@ def _marcap_query_df(sql: str, params: list):
         finally:
             con.close()
     except Exception as e:
-        logger.warning(f"Failed to query marcap.duckdb: {e}")
+        logger.warning(f"Failed to query {m_path}: {e}")
         return None
+
+
+# 국내 개별주 AVWAP 가격 소스. 둘 다 수정주가(adjusted)이며, 선택한 소스가 비어있거나
+# 잠겨 있으면 나머지로 fallback 한다. stock_price 에는 거래대금이 없어 Close*Volume 으로 대체된다.
+_KR_STOCK_SOURCES = {
+    "stock_price": (
+        "~/.cache/db/stock_price.duckdb",
+        "SELECT 날짜 AS Date, 시가::DOUBLE AS Open, 고가::DOUBLE AS High, 저가::DOUBLE AS Low, "
+        "종가::DOUBLE AS Close, 거래량::DOUBLE AS Volume "
+        f"FROM stock_price WHERE 날짜 >= '{_AVWAP_MIN_DATE}' AND 종목코드 = ? ORDER BY 날짜 ASC",
+    ),
+    "marcap": (
+        "~/.cache/db/marcap.duckdb",
+        # 값을 bind 파라미터로 넘기지 않고 리터럴로 박아 넣는다. 파라미터로 바꾸면
+        # DuckDB 의 Zone Map pruning 이 걸리지 않아 이 술어의 이득(264ms → 26ms)이 사라진다.
+        "SELECT Date, Open, High, Low, Close, Volume, Amount FROM marcap_adj "
+        f"WHERE Date >= '{_AVWAP_MIN_DATE}' AND Code = ? ORDER BY Date ASC",
+    ),
+}
+DEFAULT_KR_STOCK_SOURCE = "stock_price"
 
 
 def invalidate_avwap_cache():
@@ -652,6 +672,7 @@ def load_avwap_chart_bytes(
     symbol: Optional[str] = None,
     *,
     need_raw: bool = True,
+    source: str = DEFAULT_KR_STOCK_SOURCE,
 ) -> Tuple[Optional[bytes], Optional[bytes]]:
     """
     AVWAP 차트 응답 데이터를 (raw_bytes, gz_bytes) 형태로 반환합니다.
@@ -661,7 +682,7 @@ def load_avwap_chart_bytes(
     `Accept-Encoding: gzip` 을 보내므로 실사용 경로가 없는 사망분이다.
     비압축 클라이언트(curl 등)만 `need_raw=True` 로 호출해 그때 직렬화한다.
     """
-    data = load_avwap_chart_data(market=market, interval=interval, symbol=symbol)
+    data = load_avwap_chart_data(market=market, interval=interval, symbol=symbol, source=source)
     if data is None:
         return None, None
 
@@ -682,7 +703,8 @@ def load_avwap_chart_bytes(
 def load_avwap_chart_data(
     market: str = "kospi",
     interval: str = "1D",
-    symbol: Optional[str] = None
+    symbol: Optional[str] = None,
+    source: str = DEFAULT_KR_STOCK_SOURCE,
 ) -> Optional[AvwapChartResponse]:
     global _AVWAP_CACHE
     
@@ -705,11 +727,14 @@ def load_avwap_chart_data(
             elif m_type in ("NASDAQ", "NYSE", "AMEX", "US"):
                 return load_us_stock_avwap_chart_data(code, interval)
             else:
-                res = load_stock_avwap_chart_data(code, interval)
+                res = load_stock_avwap_chart_data(code, interval, source)
                 if res is not None:
                     return res
 
-        for loader in (load_stock_avwap_chart_data, load_etf_avwap_chart_data, load_us_stock_avwap_chart_data, load_us_etf_avwap_chart_data):
+        res = load_stock_avwap_chart_data(sym, interval, source)
+        if res is not None:
+            return res
+        for loader in (load_etf_avwap_chart_data, load_us_stock_avwap_chart_data, load_us_etf_avwap_chart_data):
             res = loader(sym, interval)
             if res is not None:
                 return res
@@ -1630,10 +1655,12 @@ def _compute_asset_avwap_chart(
 
 def load_stock_avwap_chart_data(
     symbol_or_name: str,
-    interval: str = "1D"
+    interval: str = "1D",
+    source: str = DEFAULT_KR_STOCK_SOURCE,
 ) -> Optional[AvwapChartResponse]:
     """
     개별 종목의 1D, 1W, 1M, 1Y AVWAP 및 기술 지표 차트 데이터를 생성합니다.
+    source(stock_price | marcap) 를 우선 조회하고, 없으면 나머지 소스로 fallback.
     """
     global _AVWAP_CACHE
 
@@ -1647,37 +1674,33 @@ def load_stock_avwap_chart_data(
     if interval_key not in INTERVAL_CONFIGS:
         interval_key = "1D"
 
-    m_path = os.path.expanduser("~/.cache/db/marcap.duckdb")
-    if not os.path.exists(m_path):
-        logger.warning(f"marcap.duckdb not found: {m_path}")
-        return None
-
-    current_mtime = os.path.getmtime(m_path)
-    cache_key = f"stock_{code}_{interval_key}"
-    cached_data = _avwap_cache_get(cache_key, current_mtime)
-    if cached_data is not None:
-        return cached_data
+    if source not in _KR_STOCK_SOURCES:
+        source = DEFAULT_KR_STOCK_SOURCE
+    order = [source] + [s for s in _KR_STOCK_SOURCES if s != source]
 
     try:
-        raw_df = _marcap_query_df(
-            "SELECT Date, Open, High, Low, Close, Volume, Amount FROM marcap_adj "
-            # 값을 bind 파라미터로 넘기지 않고 리터럴로 박아 넣는다. 파라미터로 바꾸면
-            # DuckDB 의 Zone Map pruning 이 걸리지 않아 이 술어의 이득(264ms → 26ms)이 사라진다.
-            # 상수는 모듈 내부 리터럴이라 주입 위험은 없다.
-            f"WHERE Date >= '{_AVWAP_MIN_DATE}' AND Code = ? ORDER BY Date ASC",
-            [code],
-        )
-        if raw_df is None:
-            return None
+        for src in order:
+            db_path, sql = _KR_STOCK_SOURCES[src]
+            m_path = os.path.expanduser(db_path)
+            if not os.path.exists(m_path):
+                continue
+            current_mtime = os.path.getmtime(m_path)
+            cache_key = f"stock_{code}_{interval_key}_{src}"
+            cached_data = _avwap_cache_get(cache_key, current_mtime)
+            if cached_data is not None:
+                return cached_data
 
-        if raw_df.empty:
-            logger.warning(f"No price data for stock code: {code}")
-            return None
+            raw_df = _marcap_query_df(sql, [code], db_path)
+            if raw_df is None or raw_df.empty:
+                logger.warning(f"No price data for stock code {code} in {src}")
+                continue
 
-        response = _compute_asset_avwap_chart(raw_df, code, name, market_type, interval_key)
-        if response:
-            _avwap_cache_put(cache_key, response, current_mtime)
-        return response
+            response = _compute_asset_avwap_chart(raw_df, code, name, market_type, interval_key)
+            if response:
+                response.source = src
+                _avwap_cache_put(cache_key, response, current_mtime)
+            return response
+        return None
 
     except Exception as e:
         logger.error(f"Error computing stock AVWAP chart data for {symbol_or_name} ({interval}): {e}", exc_info=True)

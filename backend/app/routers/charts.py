@@ -1722,6 +1722,7 @@ def get_avwap_chart_data(
     market: str = Query("kospi", description="kospi | kosdaq | sp500 | nasdaq100 | dow | sox | etf"),
     interval: str = Query("1D", description="1D | 1W | 1M | 1Q | 1Y"),
     symbol: Optional[str] = Query(None, description="개별 종목코드 또는 종목명 (예: 005930, 삼성전자, 069500, KODEX 200)"),
+    source: str = Query("stock_price", pattern="^(stock_price|marcap)$", description="국내 개별주 가격 DB (우선 조회, 없으면 나머지로 fallback)"),
 ):
     """
     KOSPI / KOSDAQ / S&P500 / NASDAQ100 / DOW / SOX 지수, 개별 주식 또는 ETF의 AVWAP(Anchored VWAP) 및 다중 주기(1D/1W/1M/1Q/1Y) 기술 지표 차트 데이터를 반환합니다.
@@ -1730,7 +1731,7 @@ def get_avwap_chart_data(
     wants_gzip = "gzip" in request.headers.get("accept-encoding", "")
     # 비압축 클라이언트일 때만 raw 를 직렬화한다(캐시에는 gz 만 보관 → 엔트리당 3.3MB 절약).
     raw_bytes, gz_bytes = load_avwap_chart_bytes(
-        market=market, interval=interval, symbol=symbol, need_raw=not wants_gzip
+        market=market, interval=interval, symbol=symbol, need_raw=not wants_gzip, source=source
     )
     if gz_bytes is None:
         target_desc = f"symbol '{symbol}'" if symbol else f"market '{market}'"

@@ -4,6 +4,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import AvwapChart from "../AvwapChart";
 import * as useAvwapChartModule from "@/hooks/useAvwapChart";
+import { createChart } from "lightweight-charts";
 
 const renderWithClient = (ui: React.ReactElement) => {
   const queryClient = new QueryClient({
@@ -1272,5 +1273,109 @@ describe("AvwapChart Component", () => {
     renderWithClient(<AvwapChart />);
     expect(screen.getAllByText("S&P500").length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByRole("button", { name: "NDX" }).length).toBe(1);
+  });
+
+  it("highlights EMA_21 on 1D and SMA_10 on 1W by default", async () => {
+    const { createChart } = await import("lightweight-charts");
+    const dailyMockData = {
+      ...mockChartData,
+      interval: "1D",
+      points: mockChartData.points.map((p) => ({
+        ...p,
+        ma: { EMA_10: 2520, EMA_21: 2500, SMA_50: 2450 },
+      })),
+    };
+    const weeklyMockData = {
+      ...mockChartData,
+      interval: "1W",
+      points: mockChartData.points.map((p) => ({
+        ...p,
+        ma: { SMA_10: 2500, SMA_20: 2450, SMA_30: 2400 },
+      })),
+    };
+    vi.spyOn(useAvwapChartModule, "useAvwapChart").mockImplementation((_mkt, intv) => ({
+      data: (intv === "1W" ? weeklyMockData : dailyMockData) as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    }));
+
+    renderWithClient(<AvwapChart />);
+
+    const hasWidth4 = () => {
+      const chartResults = (createChart as any).mock.results;
+      const allSeries = chartResults.flatMap((r: any) =>
+        r.value?.addSeries?.mock?.results?.map((s: any) => s.value) || []
+      );
+      return allSeries.some((s: any) =>
+        s?.applyOptions?.mock?.calls?.some((args: any[]) => args[0]?.lineWidth === 4)
+      );
+    };
+
+    // 1D default highlights EMA_21
+    expect(hasWidth4()).toBe(true);
+
+    const wBtn = screen.getByRole("button", { name: "W" });
+    fireEvent.click(wBtn);
+
+    // 1W default highlights SMA_10
+    expect(hasWidth4()).toBe(true);
+  });
+
+  it("가격차트(main) 아래 가로바(timeScale)와 crosshair 날짜 라벨이 항상 표시된다", () => {
+    vi.spyOn(useAvwapChartModule, "useAvwapChart").mockReturnValue({
+      data: mockChartData as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    renderWithClient(<AvwapChart />);
+
+    const mainCall = (createChart as any).mock.calls.find(
+      (call: any[]) => call[0]?.getAttribute?.("data-chart-id") === "main"
+    );
+    expect(mainCall).toBeDefined();
+    const mainOptions = mainCall[1];
+    expect(mainOptions.timeScale.visible).toBe(true);
+    expect(mainOptions.crosshair.vertLine.visible).toBe(true);
+    expect(mainOptions.crosshair.vertLine.labelVisible).toBe(true);
+    expect(mainOptions.localization?.dateFormat).toBe("yyyy-MM-dd");
+  });
+
+  it("국내 개별주 선택 시 SP/MC DB 토글이 표시되고 MC 선택 시 marcap 소스로 조회한다", () => {
+    localStorage.removeItem("mtt_avwap_kr_source");
+    const useAvwapSpy = vi.spyOn(useAvwapChartModule, "useAvwapChart").mockReturnValue({
+      data: { ...mockChartData, symbol: "005930", name: "삼성전자", source: "stock_price" } as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    vi.spyOn(useAvwapChartModule, "useStockSearch").mockReturnValue({
+      data: [{ code: "005930", name: "삼성전자", market: "KOSPI" }],
+      isLoading: false,
+      error: null,
+    } as any);
+
+    renderWithClient(<AvwapChart />);
+
+    // Initially index mode -> SP/MC toggle hidden
+    expect(screen.queryByRole("button", { name: "SP" })).not.toBeInTheDocument();
+
+    // Select KR stock
+    const input = screen.getByPlaceholderText(/종목명 또는 코드/);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "삼성" } });
+    fireEvent.click(screen.getAllByText("삼성전자")[0]);
+
+    const spBtn = screen.getByRole("button", { name: "SP" });
+    const mcBtn = screen.getByRole("button", { name: "MC" });
+    expect(spBtn).toBeInTheDocument();
+    expect(mcBtn).toBeInTheDocument();
+
+    fireEvent.click(mcBtn);
+    expect(useAvwapSpy).toHaveBeenCalledWith("kospi", "1D", "005930", true, "marcap");
+    expect(localStorage.getItem("mtt_avwap_kr_source")).toBe("marcap");
+    localStorage.removeItem("mtt_avwap_kr_source");
   });
 });

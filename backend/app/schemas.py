@@ -464,6 +464,7 @@ class AvwapChartResponse(BaseModel):
     points: List[AvwapPoint]
     anchors: List[AvwapAnchorSeries]
     preset_dates: List[str]
+    source: Optional[str] = None  # 국내 개별주 가격 DB (stock_price | marcap)
 
 
 class CustomAnchorCreate(BaseModel):

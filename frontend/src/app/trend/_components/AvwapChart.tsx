@@ -21,7 +21,7 @@ import {
 } from "lightweight-charts";
 import { useAvwapChart, useStockSearch } from "@/hooks/useAvwapChart";
 import { useDebounce, useDebouncedCallback } from "@/hooks/useDebounce";
-import { api, type AvwapPoint, type StockSearchResult } from "@/lib/api";
+import { api, type AvwapPoint, type KrPriceSource, type StockSearchResult } from "@/lib/api";
 import { toChartTime, toFiniteNumber } from "./_lib/chartTime";
 import { AvwapQuickAnchorPopover } from "./AvwapQuickAnchorPopover";
 import { AvwapAnchorManagerModal, type UnifiedAnchorItem } from "./AvwapAnchorManagerModal";
@@ -205,7 +205,25 @@ export function AvwapChart() {
     return true;
   });
   const [krBenchmarkChoice, setKrBenchmarkChoice] = useState<KrMansfieldBenchmark>("kospi");
-  const { data: chartData, isLoading, error } = useAvwapChart(chartMarket, interval, symbol);
+  const [priceSource, setPriceSource] = useState<KrPriceSource>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        if (localStorage.getItem("mtt_avwap_kr_source") === "marcap") return "marcap";
+      } catch {}
+    }
+    return "stock_price";
+  });
+  const changePriceSource = (s: KrPriceSource) => {
+    setPriceSource(s);
+    try {
+      localStorage.setItem("mtt_avwap_kr_source", s);
+    } catch {}
+  };
+  const isKrStockSymbol = !!symbol && searchCountry === "kr" && searchType === "stock";
+  const effectiveKrSource = isKrStockSymbol && priceSource !== "stock_price" ? priceSource : undefined;
+  const { data: chartData, isLoading, error } = effectiveKrSource
+    ? useAvwapChart(chartMarket, interval, symbol, true, effectiveKrSource)
+    : useAvwapChart(chartMarket, interval, symbol);
   const queryClient = useQueryClient();
 
   const isAssetSymbol = !!chartData?.symbol;
@@ -226,12 +244,12 @@ export function AvwapChart() {
   const prefetchTarget = useCallback(
     (targetMarket: string, targetSymbol?: string | null) => {
       queryClient.prefetchQuery({
-        queryKey: ["avwapChart", targetMarket, interval, targetSymbol || ""],
-        queryFn: () => api.getAvwapChartData(targetMarket, interval, targetSymbol),
+        queryKey: ["avwapChart", targetMarket, interval, targetSymbol || "", priceSource],
+        queryFn: () => api.getAvwapChartData(targetMarket, interval, targetSymbol, priceSource),
         staleTime: 60 * 1000,
       });
     },
-    [queryClient, interval]
+    [queryClient, interval, priceSource]
   );
 
   // 마우스가 드롭다운 행 위를 스치기만 해도 요청이 나가면, 30행을 훑는 것만으로
@@ -260,6 +278,7 @@ export function AvwapChart() {
   const anchorSeriesMapRef = useRef<Map<string, ISeriesApi<any>>>(new Map());
   const crosshairPriceLinesRef = useRef<Map<string, IPriceLine>>(new Map());
   const isSyncingRef = useRef(false);
+  const isSyncingCrosshairRef = useRef(false);
   const [isMobile, setIsMobile] = useState<boolean>(false);
 
   useEffect(() => {
@@ -467,9 +486,9 @@ export function AvwapChart() {
     };
   }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showKhkLine, showSupertrend, hiddenMaKeys, showMdd, showVolume, showVixFix]);
 
-  // Click-to-Highlight Line Selection
-  const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
-  const selectedLineIdRef = useRef<string | null>(null);
+  // Click-to-Highlight Line Selection (default EMA_21 on 1D, SMA_10 on 1W)
+  const [selectedLineId, setSelectedLineId] = useState<string | null>("EMA_21");
+  const selectedLineIdRef = useRef<string | null>("EMA_21");
   const mainLinesMapRef = useRef<Map<string, { id: string; name: string; series: ISeriesApi<any>; color: string; defaultWidth: number; defaultLineStyle?: LineStyle }>>(new Map());
   const supertrendBandPrimitiveRef = useRef<SupertrendBandPrimitive | null>(null);
   const hlcBarPrimitiveRef = useRef<HlcBarPrimitive | null>(null);
@@ -580,9 +599,12 @@ export function AvwapChart() {
     });
   }, [selectedLineId]);
 
-  // Reset highlight on target or interval change (and disable supertrend by default on 1Y)
+  // Reset highlight on target or interval change (default EMA_21 on 1D, SMA_10 on 1W, disable supertrend on 1Y)
   useEffect(() => {
-    setSelectedLineId(null);
+    const defaultHighlight =
+      interval === "1D" ? "EMA_21" : interval === "1W" ? "SMA_10" : null;
+    selectedLineIdRef.current = defaultHighlight;
+    setSelectedLineId(defaultHighlight);
     if (interval === "1Y") {
       setShowSupertrend(false);
     }
@@ -1795,12 +1817,15 @@ export function AvwapChart() {
             background: { type: ColorType.Solid, color: isLight ? "#ffffff" : "#090d16" },
             textColor: isLight ? "#475569" : "#94a3b8",
           },
+          localization: {
+            dateFormat: "yyyy-MM-dd",
+          },
           grid: {
             vertLines: { visible: interval !== "1D", color: isLight ? "#f1f5f9" : "#1e293b" },
             horzLines: { color: isLight ? "#f1f5f9" : "#1e293b" },
           },
           timeScale: {
-            visible: index === panels.length - 1,
+            visible: panel.id === "main" || index === panels.length - 1,
             borderColor: isLight ? "#cbd5e1" : "#334155",
             rightOffset: 15,
             minBarSpacing: 0.01,
@@ -1848,7 +1873,13 @@ export function AvwapChart() {
             pinch: true,
           },
           crosshair: {
-            vertLine: { visible: false },
+            vertLine: {
+              visible: true,
+              labelVisible: panel.id === "main" || index === panels.length - 1,
+              color: "rgba(0, 0, 0, 0)",
+              width: 1,
+              labelBackgroundColor: isLight ? "#1e293b" : "#2563eb",
+            },
             horzLine: {
               visible: true,
               labelVisible: true,
@@ -3007,9 +3038,22 @@ export function AvwapChart() {
 
         // Crosshair move & Vertical sync line
         chart.subscribeCrosshairMove((param) => {
+          if (isSyncingCrosshairRef.current) return;
+
           if (!param.point || !param.time || param.point.x < 0) {
             if (verticalGuideRef.current) {
               verticalGuideRef.current.style.display = "none";
+            }
+            if (panel.id !== "main") {
+              const mainChart = chartsRef.current.get("main");
+              if (mainChart && typeof mainChart.clearCrosshairPosition === "function") {
+                isSyncingCrosshairRef.current = true;
+                try {
+                  mainChart.clearCrosshairPosition();
+                } finally {
+                  isSyncingCrosshairRef.current = false;
+                }
+              }
             }
             setHoveredData(null);
             clearCrosshairPriceLines();
@@ -3038,6 +3082,18 @@ export function AvwapChart() {
           const adxInfo = matchedPoint ? adxMap.get(toChartTime(matchedPoint.date) || matchedPoint.date) : null;
           const mfInfo = matchedPoint ? mansfieldMap.get(toChartTime(matchedPoint.date) || matchedPoint.date) : null;
           if (matchedPoint) {
+            if (panel.id !== "main") {
+              const mainChart = chartsRef.current.get("main");
+              const mainSeries = seriesRef.current.get("main")?.[0];
+              if (mainChart && mainSeries && typeof mainChart.setCrosshairPosition === "function") {
+                isSyncingCrosshairRef.current = true;
+                try {
+                  mainChart.setCrosshairPosition(matchedPoint.close, param.time, mainSeries);
+                } finally {
+                  isSyncingCrosshairRef.current = false;
+                }
+              }
+            }
             updateCrosshairPriceLines(matchedPoint, prevPoint);
             setHoveredData({
               time: matchedPoint.date,
@@ -3341,6 +3397,28 @@ export function AvwapChart() {
               }
             }
           });
+
+          // Apply active highlight (e.g. default SMA_10 highlight on 1W)
+          const curSelected = selectedLineIdRef.current;
+          if (curSelected) {
+            mainLinesMapRef.current.forEach((info, id) => {
+              try {
+                if (id === curSelected) {
+                  info.series.applyOptions({
+                    lineWidth: 4,
+                    color: info.color,
+                    lineStyle: LineStyle.Solid,
+                  });
+                } else {
+                  info.series.applyOptions({
+                    lineWidth: 1,
+                    color: toDimColor(info.color, 0.5),
+                    lineStyle: info.defaultLineStyle ?? LineStyle.Solid,
+                  });
+                }
+              } catch {}
+            });
+          }
         }
 
         // HP Deviation Panel (이탈도)
@@ -4092,6 +4170,35 @@ export function AvwapChart() {
               </button>
             ))}
           </div>
+
+          {/* KR Stock Price DB Toggle (stock_price 우선, 없으면 백엔드 fallback) */}
+          {isKrStockSymbol && (
+            <div className="inline-flex rounded-lg bg-gray-800/80 p-1 border border-gray-700" title="국내 개별주 가격 DB">
+              {([
+                { id: "stock_price", label: "SP" },
+                { id: "marcap", label: "MC" },
+              ] as const).map((it) => (
+                <button
+                  key={it.id}
+                  onClick={() => changePriceSource(it.id)}
+                  title={
+                    chartData?.source && chartData.source !== priceSource && priceSource === it.id
+                      ? `${it.id}.duckdb 데이터 없음 → ${chartData.source} 사용 중`
+                      : `${it.id}.duckdb`
+                  }
+                  className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all ${
+                    priceSource === it.id
+                      ? chartData?.source && chartData.source !== it.id
+                        ? "bg-amber-600 text-white shadow-md"
+                        : "bg-sky-600 text-white shadow-md"
+                      : "text-gray-400 hover:text-white"
+                  }`}
+                >
+                  {it.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Price Scale Mode Toggle (Log / Linear) */}
           <div className="inline-flex rounded-lg bg-gray-800/80 p-1 border border-gray-700">

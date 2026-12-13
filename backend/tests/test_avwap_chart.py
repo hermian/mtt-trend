@@ -525,3 +525,53 @@ def test_non_1d_no_dd_ftd():
     assert last_pt.get("is_dd") is None
     assert last_pt.get("dd_count") is None
     assert last_pt.get("is_ftd") is None
+
+
+def test_kr_stock_avwap_source_priority_and_fallback(monkeypatch):
+    import pandas as pd
+    from app.utils import avwap_utils
+
+    calls = []
+    sample_df = pd.DataFrame(
+        {
+            "Date": pd.date_range("2024-01-02", periods=60, freq="B"),
+            "Open": [70000.0] * 60,
+            "High": [71000.0] * 60,
+            "Low": [69000.0] * 60,
+            "Close": [70500.0] * 60,
+            "Volume": [1000000.0] * 60,
+        }
+    )
+
+    monkeypatch.setattr(avwap_utils, "resolve_stock_info", lambda q, asset_type=None: ("005930", "삼성전자", "KOSPI"))
+    monkeypatch.setattr(avwap_utils.os.path, "exists", lambda p: True)
+    monkeypatch.setattr(avwap_utils.os.path, "getmtime", lambda p: 1.0)
+    monkeypatch.setattr(avwap_utils, "_avwap_cache_get", lambda k, m: None)
+    monkeypatch.setattr(avwap_utils, "_avwap_cache_put", lambda k, r, m: None)
+
+    def fake_query(sql, params, db_path="~/.cache/db/marcap.duckdb"):
+        calls.append(db_path)
+        # 1st call returns empty when testing fallback
+        if len(calls) == 1 and "stock_price" in db_path and fake_query.empty_first:
+            return pd.DataFrame()
+        return sample_df.copy()
+
+    fake_query.empty_first = False
+    monkeypatch.setattr(avwap_utils, "_marcap_query_df", fake_query)
+
+    # Default prioritizes stock_price
+    r1 = avwap_utils.load_stock_avwap_chart_data("005930", "1D")
+    assert r1 is not None and r1.source == "stock_price"
+    assert "stock_price.duckdb" in calls[-1]
+
+    # Explicit marcap selection
+    r2 = avwap_utils.load_stock_avwap_chart_data("005930", "1D", source="marcap")
+    assert r2 is not None and r2.source == "marcap"
+    assert "marcap.duckdb" in calls[-1]
+
+    # Fallback to marcap when stock_price returns empty
+    calls.clear()
+    fake_query.empty_first = True
+    r3 = avwap_utils.load_stock_avwap_chart_data("005930", "1D", source="stock_price")
+    assert r3 is not None and r3.source == "marcap"
+    assert len(calls) == 2

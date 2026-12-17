@@ -68,6 +68,7 @@ import {
 } from "@/lib/supertrend";
 import { SupertrendBandPrimitive, type SupertrendBandItem } from "@/lib/supertrendBandPrimitive";
 import { HlcBarPrimitive, type HlcBarItem } from "@/lib/hlcBarPrimitive";
+import { KojiroChart } from "./KojiroChart";
 import { MonthlyGridPrimitive, type MonthlyGridItem } from "@/lib/monthlyGridPrimitive";
 import { SupertrendSettingsPopover } from "./SupertrendSettingsPopover";
 import { RsiSettingsPopover } from "./RsiSettingsPopover";
@@ -167,6 +168,14 @@ export function AvwapChart() {
     return "candle";
   });
   const isLight = chartType === "hlc";
+  const [isKojiroMode, setIsKojiroMode] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return localStorage.getItem("mtt_kojiro_mode") === "true";
+      } catch {}
+    }
+    return false;
+  });
   const [ddPeriod, setDdPeriod] = useState<"52w" | "3y" | "all">("52w");
 
   // Stock Search state
@@ -1473,6 +1482,7 @@ export function AvwapChart() {
       candleMarkersRef.current = null;
     };
     cleanup();
+    if (isKojiroMode) return;
 
     const clearCrosshairPriceLines = () => {
       crosshairPriceLinesRef.current.forEach((pl) => {
@@ -3906,8 +3916,9 @@ export function AvwapChart() {
 
     return () => {
       cleanup();
+    if (isKojiroMode) return;
     };
-  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, isAssetSymbol, showMansfield, mansfieldResult, showVolume, showVixFix, showAmount, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult]);
+  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, isAssetSymbol, showMansfield, mansfieldResult, showVolume, showVixFix, showAmount, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult, isKojiroMode]);
 
   // Update dynamic visibility of optional lines without rebuilding charts
   useEffect(() => {
@@ -4616,6 +4627,28 @@ export function AvwapChart() {
               </button>
             ))}
           </div>
+
+          {/* Kojiro Mode Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              setIsKojiroMode((prev) => {
+                const next = !prev;
+                try {
+                  localStorage.setItem("mtt_kojiro_mode", String(next));
+                } catch {}
+                return next;
+              });
+            }}
+            className={`px-3 py-1.5 text-xs font-bold rounded-lg border transition-all ${
+              isKojiroMode
+                ? "bg-pink-600 text-white border-pink-400 shadow-md"
+                : "bg-gray-800/80 text-gray-300 border-gray-700 hover:text-white"
+            }`}
+            title="고지로 실전추세 매매법 차트 (MDD / OHLC+EMA5·20·40띠 / V / MACD0·1·2)"
+          >
+            고지로
+          </button>
         </div>
 
         {/* Right: Quick Anchor & Indicator Toggles */}
@@ -5982,6 +6015,21 @@ export function AvwapChart() {
           </div>
         )}
 
+        {isKojiroMode ? (
+          <div className="w-full h-full overflow-y-auto custom-scrollbar p-2">
+            <KojiroChart
+              points={chartData?.points ?? []}
+              chartType={chartType}
+              priceScaleMode={priceScaleMode}
+              symbolLabel={chartData?.name || symbol || market.toUpperCase()}
+              interval={interval}
+              showAmount={showAmount}
+              amountUnit={chartData?.amount_unit}
+              isEokUnit={isEokUnit}
+              isMobile={isMobile}
+            />
+          </div>
+        ) : (
         <div
           ref={containerRef}
           className="w-full h-full overflow-y-auto custom-scrollbar flex flex-col relative"
@@ -6409,6 +6457,7 @@ export function AvwapChart() {
             </div>
           )}
         </div>
+        )}
       </div>
     </div>
   );

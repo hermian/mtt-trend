@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { WicsIndexExplorer } from "../WicsIndexExplorer";
 import * as useWicsDataModule from "@/hooks/useWicsData";
+import * as useStockHeatmapModule from "@/hooks/useStockHeatmap";
 
 vi.mock("lightweight-charts", () => {
   const makeSeries = () => ({
@@ -50,7 +51,7 @@ describe("WicsIndexExplorer start date controls", () => {
         weight: "MC",
         sectors: [
           {
-            WICS: "반도체",
+            WICS: "소프트웨어",
             points: [
               { time: "2026-01-02", close: 100 },
               { time: "2026-06-01", close: 110 },
@@ -62,6 +63,30 @@ describe("WicsIndexExplorer start date controls", () => {
       isLoading: false,
       isFetching: false,
       error: null,
+    } as any);
+    vi.spyOn(useStockHeatmapModule, "useStockHeatmap").mockReturnValue({
+      data: {
+        groups: [
+          {
+            name: "소프트웨어",
+            stock_count: 1,
+            stocks: [
+              {
+                code: "035420",
+                name: "NAVER",
+                market: "KOSPI",
+                marcap: 300000,
+                ret: 12.5,
+                rs: 82,
+                mmt: 2,
+                weight: 10,
+              },
+            ],
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
     } as any);
   });
 
@@ -98,5 +123,19 @@ describe("WicsIndexExplorer start date controls", () => {
       expect.objectContaining({ startDate: "2026-06-01" })
     );
     expect(screen.getByRole("button", { name: "📅 2026-06-01" })).toBeInTheDocument();
+  });
+
+  it("opens WicsSectorStocksModal when clicking 종목 button in leaderboard", async () => {
+    render(<WicsIndexExplorer />);
+
+    const stocksBtn = await screen.findByRole("button", { name: "소프트웨어 종목 보기" });
+    fireEvent.click(stocksBtn);
+
+    expect(screen.getByRole("dialog", { name: "소프트웨어 구성 종목" })).toBeInTheDocument();
+    expect(screen.getByText("NAVER")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "차트 ↗" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("symbol=035420")
+    );
   });
 });

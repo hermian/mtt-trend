@@ -10,6 +10,7 @@ import {
   YFitMode,
 } from "./WicsIndexOverlayChart";
 import { AvwapStartDatePopover } from "./AvwapStartDatePopover";
+import { WicsSectorStocksModal } from "./WicsSectorStocksModal";
 import clsx from "clsx";
 
 type Tf = "D" | "W" | "M";
@@ -59,6 +60,7 @@ export const WicsIndexExplorer: React.FC = () => {
   const [yFitMode, setYFitMode] = useState<YFitMode>("focus");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [board, setBoard] = useState<LeaderboardRow[]>([]);
+  const [stocksModalWics, setStocksModalWics] = useState<string | null>(null);
   const [chartHeight, setChartHeight] = useState(520);
 
   useEffect(() => {
@@ -315,9 +317,19 @@ export const WicsIndexExplorer: React.FC = () => {
             rows={board}
             selected={selected}
             onToggle={onToggleSelect}
+            onOpenStocks={setStocksModalWics}
             height={chartHeight}
           />
         </div>
+      )}
+
+      {stocksModalWics && (
+        <WicsSectorStocksModal
+          wics={stocksModalWics}
+          startDate={customStartDate ?? undefined}
+          endDate={meta?.max_date ?? undefined}
+          onClose={() => setStocksModalWics(null)}
+        />
       )}
 
       {!isLoading && data && data.sectors.length === 0 && (

@@ -635,11 +635,13 @@ export function LeaderboardPanel({
   rows,
   selected,
   onToggle,
+  onOpenStocks,
   height,
 }: {
   rows: LeaderboardRow[];
   selected: Set<string>;
   onToggle: (wics: string, multi: boolean) => void;
+  onOpenStocks?: (wics: string) => void;
   /** Match chart canvas height so list scrolls inside, not the page */
   height: number;
 }) {
@@ -655,17 +657,24 @@ export function LeaderboardPanel({
         {rows.map((r) => {
           const active = selected.has(r.wics);
           return (
-            <button
+            <div
               key={r.wics}
-              type="button"
+              role="button"
+              tabIndex={0}
               // preventDefault on mousedown: avoids focus scroll-into-view that pushes the chart up
               onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.preventDefault();
                 onToggle(r.wics, e.metaKey || e.ctrlKey);
               }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onToggle(r.wics, e.metaKey || e.ctrlKey);
+                }
+              }}
               className={clsx(
-                "w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[11px] border-b border-gray-800/40 hover:bg-gray-800/60 transition-colors",
+                "w-full flex items-center gap-1.5 px-2.5 py-1.5 text-left text-[11px] border-b border-gray-800/40 hover:bg-gray-800/60 transition-colors cursor-pointer",
                 active && "bg-gray-800/80 ring-1 ring-inset ring-yellow-500/40"
               )}
             >
@@ -675,7 +684,7 @@ export function LeaderboardPanel({
                   backgroundColor: r.color === GHOST_COLOR ? "#6b7280" : r.color,
                 }}
               />
-              <span className="flex-1 truncate text-gray-300">
+              <span className="flex-1 truncate text-gray-300" title={`${r.rank}. ${r.wics}`}>
                 {r.rank}. {r.wics}
               </span>
               <span
@@ -687,7 +696,22 @@ export function LeaderboardPanel({
                 {r.ret >= 0 ? "+" : ""}
                 {(r.ret * 100).toFixed(1)}%
               </span>
-            </button>
+              {onOpenStocks && (
+                <button
+                  type="button"
+                  title={`${r.wics} 구성 종목 보기`}
+                  aria-label={`${r.wics} 종목 보기`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenStocks(r.wics);
+                  }}
+                  className="shrink-0 px-1 py-0.5 text-[10px] font-semibold rounded bg-gray-800 hover:bg-sky-700 text-gray-400 hover:text-white border border-gray-700 transition-colors"
+                >
+                  종목
+                </button>
+              )}
+            </div>
           );
         })}
         {!rows.length && <p className="p-3 text-[11px] text-gray-500">데이터 없음</p>}

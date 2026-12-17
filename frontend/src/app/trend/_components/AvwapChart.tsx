@@ -19,9 +19,23 @@ import {
   PriceScaleMode,
   createSeriesMarkers,
 } from "lightweight-charts";
-import { useAvwapChart, useStockSearch } from "@/hooks/useAvwapChart";
+import { useAvwapChart, useAvwapDrawings, useStockSearch } from "@/hooks/useAvwapChart";
 import { useDebounce, useDebouncedCallback } from "@/hooks/useDebounce";
-import { api, type AvwapPoint, type KrPriceSource, type StockSearchResult } from "@/lib/api";
+import {
+  api,
+  type AvwapPoint,
+  type ChartDrawingPoint,
+  type ChartDrawingResponse,
+  type ChartDrawingType,
+  type KrPriceSource,
+  type StockSearchResult,
+} from "@/lib/api";
+import {
+  ChartDrawingPrimitive,
+  hitTestDrawing,
+  resolveDateForTimeScale,
+} from "@/lib/drawingPrimitive";
+import { AvwapNoteOverlays, type NoteScreenPos } from "./AvwapNoteOverlays";
 import { toChartTime, toFiniteNumber } from "./_lib/chartTime";
 import { AvwapQuickAnchorPopover } from "./AvwapQuickAnchorPopover";
 import { AvwapAnchorManagerModal, type UnifiedAnchorItem } from "./AvwapAnchorManagerModal";
@@ -41,6 +55,12 @@ import {
   type AtrMultiplePoint,
 } from "@/lib/atrMultiple";
 import { calculateAdx, type AdxResult, type AdxPoint } from "@/lib/adx";
+import { calculateIchimoku } from "@/lib/ichimoku";
+import {
+  DEFAULT_ICHIMOKU_VISIBILITY,
+  IchimokuCloudPrimitive,
+  type IchimokuLineVisibility,
+} from "@/lib/ichimokuPrimitive";
 import {
   calculateSupertrend,
   DEFAULT_SUPERTREND_CONFIG,
@@ -382,6 +402,39 @@ export function AvwapChart() {
     }
     return true;
   });
+  const [showIchimoku, setShowIchimoku] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_ichimoku_enabled");
+        if (saved !== null) return JSON.parse(saved);
+      } catch {}
+    }
+    return false;
+  });
+  const [ichimokuLines, setIchimokuLines] = useState<IchimokuLineVisibility>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_ichimoku_lines");
+        if (saved) return { ...DEFAULT_ICHIMOKU_VISIBILITY, ...JSON.parse(saved) };
+      } catch {}
+    }
+    return { ...DEFAULT_ICHIMOKU_VISIBILITY };
+  });
+  const [showIchimokuPopover, setShowIchimokuPopover] = useState(false);
+  // 패널 좌상단 배지 접기/펼치기 (기본 모두 접힘 -> 클릭 시 확장)
+  const [expandedPanels, setExpandedPanels] = useState<Record<string, boolean>>({});
+  const togglePanelBadge = useCallback((panelId: string) => {
+    setExpandedPanels((prev) => ({ ...prev, [panelId]: !prev[panelId] }));
+  }, []);
+  const toggleIchimokuLine = useCallback((key: keyof IchimokuLineVisibility) => {
+    setIchimokuLines((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem("mtt_ichimoku_lines", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
   const [showSupertrend, setShowSupertrend] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
       try {
@@ -435,20 +488,28 @@ export function AvwapChart() {
   // Hidden moving averages state for interactive toggling from legend
   const [hiddenMaKeys, setHiddenMaKeys] = useState<Set<string>>(new Set());
 
-  const toggleMa = useCallback((maName: string) => {
-    setHiddenMaKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(maName)) {
-        next.delete(maName);
+  // 3단계 토글: 표시(보통) -> 강조 -> 숨김 -> 표시
+  const toggleMa = useCallback(
+    (maName: string) => {
+      if (hiddenMaKeys.has(maName)) {
+        setHiddenMaKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(maName);
+          return next;
+        });
+      } else if (selectedLineIdRef.current === maName) {
+        setSelectedLineId(null);
+        setHiddenMaKeys((prev) => {
+          const next = new Set(prev);
+          next.add(maName);
+          return next;
+        });
       } else {
-        next.add(maName);
-        if (selectedLineIdRef.current === maName) {
-          setSelectedLineId(null);
-        }
+        setSelectedLineId(maName);
       }
-      return next;
-    });
-  }, []);
+    },
+    [hiddenMaKeys]
+  );
 
   const [enabledAnchors, setEnabledAnchors] = useState<Set<string>>(new Set());
   const enabledAnchorsRef = useRef<Set<string>>(new Set());
@@ -491,6 +552,7 @@ export function AvwapChart() {
   const selectedLineIdRef = useRef<string | null>("EMA_21");
   const mainLinesMapRef = useRef<Map<string, { id: string; name: string; series: ISeriesApi<any>; color: string; defaultWidth: number; defaultLineStyle?: LineStyle }>>(new Map());
   const supertrendBandPrimitiveRef = useRef<SupertrendBandPrimitive | null>(null);
+  const ichimokuPrimitiveRef = useRef<IchimokuCloudPrimitive | null>(null);
   const hlcBarPrimitiveRef = useRef<HlcBarPrimitive | null>(null);
   const monthlyGridPrimitivesRef = useRef<MonthlyGridPrimitive[]>([]);
   const supertrendUpMarkersRef = useRef<any>(null);
@@ -502,6 +564,38 @@ export function AvwapChart() {
   const [pickerDate, setPickerDate] = useState<string | null>(null);
   const isPickerModeRef = useRef(false);
 
+  // Chart Drawings & Collapsible Text Notes state
+  const [activeDrawingTool, setActiveDrawingTool] = useState<ChartDrawingType | null>(null);
+  const activeDrawingToolRef = useRef<ChartDrawingType | null>(null);
+  const [drawingColor, setDrawingColor] = useState<string>("#38bdf8");
+  const drawingColorRef = useRef<string>("#38bdf8");
+  const [draftDrawingPoints, setDraftDrawingPoints] = useState<ChartDrawingPoint[]>([]);
+  const draftDrawingPointsRef = useRef<ChartDrawingPoint[]>([]);
+  const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
+  const selectedDrawingIdRef = useRef<string | null>(null);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [notePositions, setNotePositions] = useState<Record<string, NoteScreenPos>>({});
+  const drawingPrimitiveRef = useRef<ChartDrawingPrimitive | null>(null);
+  const mainCandleSeriesRef = useRef<any>(null);
+  const sortedDatesRef = useRef<string[]>([]);
+  const drawingsRef = useRef<ChartDrawingResponse[]>([]);
+
+  useEffect(() => {
+    activeDrawingToolRef.current = activeDrawingTool;
+    if (!activeDrawingTool) {
+      draftDrawingPointsRef.current = [];
+      setDraftDrawingPoints([]);
+    }
+  }, [activeDrawingTool]);
+
+  useEffect(() => {
+    drawingColorRef.current = drawingColor;
+  }, [drawingColor]);
+
+  useEffect(() => {
+    selectedDrawingIdRef.current = selectedDrawingId;
+  }, [selectedDrawingId]);
+
   useEffect(() => {
     isPickerModeRef.current = isPickerMode;
   }, [isPickerMode]);
@@ -511,11 +605,26 @@ export function AvwapChart() {
       if (e.key === "Escape") {
         if (isPickerMode) setIsPickerMode(false);
         if (selectedLineId) setSelectedLineId(null);
+        if (activeDrawingToolRef.current) setActiveDrawingTool(null);
+        if (selectedDrawingIdRef.current) setSelectedDrawingId(null);
+        if (editingNoteId) setEditingNoteId(null);
+      } else if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        selectedDrawingIdRef.current &&
+        !editingNoteId &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+      ) {
+        const delId = selectedDrawingIdRef.current;
+        setSelectedDrawingId(null);
+        api
+          .deleteAvwapDrawing(delId)
+          .then(() => queryClient.invalidateQueries({ queryKey: ["avwapDrawings"] }))
+          .catch((err) => console.error("Failed to delete drawing:", err));
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isPickerMode, selectedLineId]);
+  }, [isPickerMode, selectedLineId, editingNoteId, queryClient]);
 
 
 
@@ -636,6 +745,11 @@ export function AvwapChart() {
     }
     return map;
   }, [hpResult]);
+
+  const ichimokuResult = useMemo(() => {
+    if (!showIchimoku || !chartData?.points?.length) return { dates: [], points: [] };
+    return calculateIchimoku(chartData.points);
+  }, [showIchimoku, chartData?.points]);
 
   // Supertrend calculation for the current chart points & config
   const supertrendSeries = useMemo(() => {
@@ -1092,6 +1206,112 @@ export function AvwapChart() {
   }, []);
 
   const currentTarget = symbol || market;
+  const { data: savedDrawings = [] } = useAvwapDrawings(currentTarget, !!chartData);
+  const currentTargetRef = useRef(currentTarget);
+  currentTargetRef.current = currentTarget;
+
+  useEffect(() => {
+    drawingsRef.current = savedDrawings;
+    sortedDatesRef.current = chartData?.points?.map((p) => p.date) || [];
+    if (drawingPrimitiveRef.current) {
+      drawingPrimitiveRef.current.setState(
+        savedDrawings,
+        null,
+        selectedDrawingId,
+        sortedDatesRef.current
+      );
+    }
+  }, [savedDrawings, selectedDrawingId, chartData?.points]);
+
+  const syncNotePositions = useCallback(() => {
+    const mainChart = chartsRef.current.get("main");
+    const candleSeries = mainCandleSeriesRef.current;
+    const notes = drawingsRef.current.filter((d) => d.drawing_type === "note" && d.points.length > 0);
+    if (!mainChart || !candleSeries || notes.length === 0) {
+      setNotePositions((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      return;
+    }
+    const next: Record<string, NoteScreenPos> = {};
+    const timeScale = mainChart.timeScale();
+    const dates = sortedDatesRef.current;
+    for (const note of notes) {
+      const pt = note.points[0];
+      const mapped = resolveDateForTimeScale(pt.time, dates);
+      const x = timeScale.timeToCoordinate(mapped as any);
+      const y = candleSeries.priceToCoordinate(pt.price);
+      if (x !== null && y !== null && Number.isFinite(x) && Number.isFinite(y)) {
+        next[note.id] = { x, y };
+      }
+    }
+    setNotePositions(next);
+  }, []);
+
+  useEffect(() => {
+    syncNotePositions();
+  }, [savedDrawings, chartData?.points, interval, chartType, priceScaleMode, syncNotePositions]);
+
+  const handleToggleNoteCollapse = useCallback(
+    async (note: ChartDrawingResponse) => {
+      try {
+        await api.updateAvwapDrawing(note.id, { collapsed: !note.collapsed });
+        await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+      } catch (e) {
+        console.error("Failed to toggle note collapse:", e);
+      }
+    },
+    [currentTarget, queryClient]
+  );
+
+  const handleSaveNoteText = useCallback(
+    async (note: ChartDrawingResponse, text: string) => {
+      try {
+        await api.updateAvwapDrawing(note.id, { text });
+        setEditingNoteId(null);
+        await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+      } catch (e) {
+        console.error("Failed to save note text:", e);
+      }
+    },
+    [currentTarget, queryClient]
+  );
+
+  const handleDeleteDrawing = useCallback(
+    async (id: string) => {
+      try {
+        if (selectedDrawingIdRef.current === id) setSelectedDrawingId(null);
+        if (editingNoteId === id) setEditingNoteId(null);
+        await api.deleteAvwapDrawing(id);
+        await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+      } catch (e) {
+        console.error("Failed to delete drawing:", e);
+      }
+    },
+    [currentTarget, editingNoteId, queryClient]
+  );
+
+  const handleToggleSelectedExtendRight = useCallback(async () => {
+    const sel = drawingsRef.current.find((d) => d.id === selectedDrawingIdRef.current);
+    if (!sel) return;
+    try {
+      await api.updateAvwapDrawing(sel.id, { extend_right: !sel.extend_right });
+      await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+    } catch (e) {
+      console.error("Failed to toggle extend_right:", e);
+    }
+  }, [currentTarget, queryClient]);
+
+  const handleResetDrawings = useCallback(async () => {
+    if (!confirm(`'${currentTarget}' 차트의 모든 작도 및 메모를 삭제하시겠습니까?`)) return;
+    try {
+      setSelectedDrawingId(null);
+      setEditingNoteId(null);
+      await api.resetAvwapDrawings(currentTarget);
+      await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+    } catch (e) {
+      console.error("Failed to reset drawings:", e);
+    }
+  }, [currentTarget, queryClient]);
+
   const currentTargetDisplayName =
     chartData?.name || (symbol ? symbol : MARKET_BUTTONS.find((b) => b.id === market)?.label || market.toUpperCase());
 
@@ -1243,7 +1463,10 @@ export function AvwapChart() {
       anchorSeriesMapRef.current.clear();
       crosshairPriceLinesRef.current.clear();
       supertrendBandPrimitiveRef.current = null;
+      ichimokuPrimitiveRef.current = null;
       hlcBarPrimitiveRef.current = null;
+      drawingPrimitiveRef.current = null;
+      mainCandleSeriesRef.current = null;
       monthlyGridPrimitivesRef.current = [];
       supertrendUpMarkersRef.current = null;
       supertrendDnMarkersRef.current = null;
@@ -2035,10 +2258,32 @@ export function AvwapChart() {
           candleSeries.attachPrimitive(hlcBar);
           hlcBarPrimitiveRef.current = hlcBar;
 
+          mainCandleSeriesRef.current = candleSeries;
+          const drawingPrim = new ChartDrawingPrimitive();
+          candleSeries.attachPrimitive(drawingPrim);
+          drawingPrimitiveRef.current = drawingPrim;
+          sortedDatesRef.current = chartData.points.map((p) => p.date);
+          drawingPrim.setState(
+            drawingsRef.current,
+            null,
+            selectedDrawingIdRef.current,
+            sortedDatesRef.current
+          );
+          if (typeof chart.timeScale().subscribeVisibleTimeRangeChange === "function") {
+            chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+              syncNotePositions();
+            });
+          }
+
           // Supertrend Band Highlighting (Background Shading Primitive)
           const stBand = new SupertrendBandPrimitive();
           candleSeries.attachPrimitive(stBand);
           supertrendBandPrimitiveRef.current = stBand;
+
+          // Ichimoku Cloud Primitive (Red/Blue Shading)
+          const ichiPrim = new IchimokuCloudPrimitive();
+          candleSeries.attachPrimitive(ichiPrim);
+          ichimokuPrimitiveRef.current = ichiPrim;
 
           const closeHoverLine = candleSeries.createPriceLine({
             price: 0,
@@ -2364,6 +2609,73 @@ export function AvwapChart() {
               setIsPickerMode(false);
               isPickerModeRef.current = false;
               return;
+            }
+
+            // Drawing Tool Placement
+            const tool = activeDrawingToolRef.current;
+            if (tool && param.point && typeof (candleSeries as any).coordinateToPrice === "function") {
+              const price = (candleSeries as any).coordinateToPrice(param.point.y);
+              if (price !== null && Number.isFinite(price)) {
+                const nextPts = [...draftDrawingPointsRef.current, { time: clickedDate, price }];
+                const needed = tool === "hline" || tool === "note" ? 1 : tool === "channel" ? 3 : 2;
+                if (nextPts.length < needed) {
+                  draftDrawingPointsRef.current = nextPts;
+                  setDraftDrawingPoints(nextPts);
+                } else {
+                  draftDrawingPointsRef.current = [];
+                  setDraftDrawingPoints([]);
+                  setActiveDrawingTool(null);
+                  drawingPrimitiveRef.current?.setState(
+                    drawingsRef.current,
+                    null,
+                    selectedDrawingIdRef.current,
+                    sortedDatesRef.current
+                  );
+                  const targetKey = currentTargetRef.current;
+                  const color = drawingColorRef.current;
+                  api
+                    .addAvwapDrawing({
+                      market_or_symbol: targetKey,
+                      drawing_type: tool,
+                      points: nextPts,
+                      text: tool === "note" ? "" : undefined,
+                      collapsed: false,
+                      color,
+                      line_width: 2,
+                      extend_right: false,
+                      interval_mask: "ALL",
+                    })
+                    .then(async (created) => {
+                      await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", targetKey] });
+                      if (tool === "note") {
+                        setEditingNoteId(created.id);
+                      } else {
+                        setSelectedDrawingId(created.id);
+                      }
+                    })
+                    .catch((err) => console.error("Failed to save drawing:", err));
+                }
+              }
+              return;
+            }
+
+            // Hit-test existing drawings before indicator lines
+            if (param.point) {
+              const hitId = hitTestDrawing(
+                param.point.x,
+                param.point.y,
+                drawingsRef.current,
+                chart,
+                candleSeries,
+                sortedDatesRef.current
+              );
+              if (hitId) {
+                setSelectedDrawingId((prev) => (prev === hitId ? null : hitId));
+                return;
+              }
+              if (selectedDrawingIdRef.current) {
+                setSelectedDrawingId(null);
+              }
             }
 
             // Line Click Selection: Find closest line near clicked Y coordinate
@@ -3070,6 +3382,35 @@ export function AvwapChart() {
 
           // Format hovered time
           const tStr = typeof param.time === "string" ? param.time : "";
+          if (
+            panel.id === "main" &&
+            activeDrawingToolRef.current &&
+            draftDrawingPointsRef.current.length > 0 &&
+            tStr &&
+            param.point &&
+            mainCandleSeriesRef.current &&
+            typeof mainCandleSeriesRef.current.coordinateToPrice === "function"
+          ) {
+            const hoverPrice = mainCandleSeriesRef.current.coordinateToPrice(param.point.y);
+            if (hoverPrice !== null && Number.isFinite(hoverPrice)) {
+              drawingPrimitiveRef.current?.setState(
+                drawingsRef.current,
+                {
+                  id: "__preview__",
+                  market_or_symbol: currentTargetRef.current,
+                  drawing_type: activeDrawingToolRef.current,
+                  points: [...draftDrawingPointsRef.current, { time: tStr, price: hoverPrice }],
+                  collapsed: false,
+                  color: drawingColorRef.current,
+                  line_width: 2,
+                  extend_right: false,
+                  interval_mask: "ALL",
+                },
+                selectedDrawingIdRef.current,
+                sortedDatesRef.current
+              );
+            }
+          }
           const ptIdx = chartData.points.findIndex((p) => p.date === tStr);
           const matchedPoint = ptIdx >= 0 ? chartData.points[ptIdx] : undefined;
           const prevPoint = ptIdx > 0 ? chartData.points[ptIdx - 1] : undefined;
@@ -3649,6 +3990,9 @@ export function AvwapChart() {
         supertrendBandPrimitiveRef.current.setData(supertrendSeries?.bandData || []);
         supertrendBandPrimitiveRef.current.setVisible(showSupertrend && supertrendConfig.highlighting);
       }
+      if (ichimokuPrimitiveRef.current) {
+        ichimokuPrimitiveRef.current.setState(ichimokuResult, showIchimoku, ichimokuLines);
+      }
       // Supertrend Buy/Sell Signals outside upper/lower lines
       if (supertrendUpMarkersRef.current) {
         const markers = showSupertrend && supertrendConfig.showSignals ? supertrendSeries?.buyMarkers || [] : [];
@@ -3741,7 +4085,7 @@ export function AvwapChart() {
         }
       }
     }
-  }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showSupertrend, supertrendConfig, showDdFtd, showVolume, showVixFix, chartType, interval, enabledAnchors, hiddenMaKeys, chartData, hpResult, supertrendSeries, isKospi, showKhkLine, khkLineData]);
+  }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showSupertrend, supertrendConfig, showIchimoku, ichimokuResult, ichimokuLines, showDdFtd, showVolume, showVixFix, chartType, interval, enabledAnchors, hiddenMaKeys, chartData, hpResult, supertrendSeries, isKospi, showKhkLine, khkLineData]);
 
   // Update Drawdown (MDD / 52W / 3Y) series dynamically when ddPeriod changes
   useEffect(() => {
@@ -4594,6 +4938,82 @@ export function AvwapChart() {
               강환국선
             </button>
           )}
+          <div className="relative inline-flex items-center">
+            <button
+              type="button"
+              onClick={() => {
+                setShowIchimoku((prev) => {
+                  const next = !prev;
+                  try {
+                    localStorage.setItem("mtt_ichimoku_enabled", JSON.stringify(next));
+                  } catch {}
+                  return next;
+                });
+              }}
+              className={`px-2.5 py-1 rounded-l-md border font-semibold transition-all ${
+                showIchimoku
+                  ? "bg-red-500/20 text-red-300 border-red-500/50 shadow-sm"
+                  : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300"
+              }`}
+              title="클릭하여 일목균형표 구름대(양운 빨강 / 음운 파랑) 표시 ON/OFF"
+            >
+              ☁️ 일목균형표
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowIchimokuPopover((prev) => !prev)}
+              className={`px-1.5 py-1 rounded-r-md border-y border-r font-semibold transition-all ${
+                showIchimoku
+                  ? "bg-red-500/20 text-red-300 border-red-500/50 hover:bg-red-500/30"
+                  : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300 hover:bg-gray-700"
+              }`}
+              title="일목균형표 구성선(전환·기준·후행·선행1·선행2) 개별 설정"
+            >
+              ⚙
+            </button>
+            {showIchimokuPopover && (
+              <div className="absolute left-0 top-full mt-1.5 z-50 w-44 rounded-lg bg-gray-900 border border-gray-700 shadow-2xl p-2 text-xs">
+                <div className="flex items-center justify-between mb-1.5 pb-1 border-b border-gray-800 text-[11px] font-bold text-gray-300">
+                  <span>일목균형표 구성선</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowIchimokuPopover(false)}
+                    className="text-gray-400 hover:text-white px-1"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {([
+                    { key: "tenkan", label: "전환선 (9)", color: "#f59e0b" },
+                    { key: "kijun", label: "기준선 (26)", color: "#8b5cf6" },
+                    { key: "chikou", label: "후행스팬 (-26)", color: "#10b981" },
+                    { key: "spanA", label: "선행스팬1 (+26)", color: "#ef4444" },
+                    { key: "spanB", label: "선행스팬2 (+26)", color: "#3b82f6" },
+                  ] as const).map((item) => (
+                    <label
+                      key={item.key}
+                      className="flex items-center justify-between px-1.5 py-1 rounded hover:bg-gray-800 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5 text-gray-200">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full inline-block"
+                          style={{ backgroundColor: item.color }}
+                        />
+                        {item.label}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={ichimokuLines[item.key]}
+                        onChange={() => toggleIchimokuLine(item.key)}
+                        className="accent-red-500 cursor-pointer"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             disabled={interval !== "1D"}
@@ -4723,6 +5143,83 @@ export function AvwapChart() {
             <span>⚙ 관리</span>
           </button>
 
+          {/* Drawing Tools */}
+          <div className="inline-flex items-center gap-1 rounded-lg bg-gray-800/80 p-0.5 border border-gray-700">
+            {([
+              { id: "hline", label: "수평", title: "수평선 그리기 (1클릭)" },
+              { id: "trendline", label: "추세", title: "추세선 그리기 (2클릭)" },
+              { id: "fib", label: "피보", title: "피보나치 되돌림 (2클릭)" },
+              { id: "channel", label: "채널", title: "평행 채널 (3클릭)" },
+              { id: "note", label: "📝메모", title: "접이식 텍스트 메모 추가 (1클릭)" },
+            ] as const).map((tool) => (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => {
+                  setIsPickerMode(false);
+                  setActiveDrawingTool((prev) => (prev === tool.id ? null : tool.id));
+                }}
+                title={tool.title}
+                className={`px-2 py-1 rounded text-[11px] font-bold transition-all ${
+                  activeDrawingTool === tool.id
+                    ? "bg-sky-600 text-white shadow-sm ring-1 ring-sky-400"
+                    : "text-gray-300 hover:text-white hover:bg-gray-700/70"
+                }`}
+              >
+                {tool.label}
+              </button>
+            ))}
+            <div className="flex items-center gap-1 px-1 border-l border-gray-700">
+              {["#38bdf8", "#f59e0b", "#ef4444", "#10b981", "#a855f7"].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setDrawingColor(c)}
+                  title={`작도 색상 ${c}`}
+                  style={{ backgroundColor: c }}
+                  className={`w-3 h-3 rounded-full transition-transform ${
+                    drawingColor === c ? "ring-2 ring-white scale-110" : "opacity-65 hover:opacity-100"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          {selectedDrawingId && (
+            <div className="inline-flex items-center gap-1">
+              {(savedDrawings.find((d) => d.id === selectedDrawingId)?.drawing_type === "trendline" ||
+                savedDrawings.find((d) => d.id === selectedDrawingId)?.drawing_type === "fib") && (
+                <button
+                  type="button"
+                  onClick={handleToggleSelectedExtendRight}
+                  className="px-2 py-1 bg-sky-900/70 hover:bg-sky-800 text-sky-200 rounded-lg border border-sky-700 text-[11px] font-bold"
+                  title="선택된 작도 우측 연장 ON/OFF"
+                >
+                  우측연장
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleDeleteDrawing(selectedDrawingId)}
+                className="px-2 py-1 bg-rose-900/70 hover:bg-rose-800 text-rose-200 rounded-lg border border-rose-700 text-[11px] font-bold"
+                title="선택된 작도 삭제 (Delete)"
+              >
+                🗑 삭제
+              </button>
+            </div>
+          )}
+
+          {savedDrawings.length > 0 && (
+            <button
+              type="button"
+              onClick={handleResetDrawings}
+              className="px-2 py-1 bg-gray-800 hover:bg-rose-950/70 text-gray-400 hover:text-rose-300 rounded-lg border border-gray-700 text-[11px]"
+              title="저장된 모든 작도/메모 초기화"
+            >
+              작도초기화 ({savedDrawings.length})
+            </button>
+          )}
+
           {/* Quick Add Popover */}
           <AvwapQuickAnchorPopover
             isOpen={showQuickAnchorPopover}
@@ -4772,7 +5269,15 @@ export function AvwapChart() {
                   : "bg-blue-950/80 text-blue-400 border border-blue-800"
               }`}
             >
-              {chartData.market === "ETF" ? "ETF" : isStockMode ? "종목" : "지수"}
+              {chartData.market === "ETF" || chartData.market === "US_ETF"
+                ? "ETF"
+                : isStockMode
+                ? rawAssetMarket === "KOSPI"
+                  ? "종목(KS)"
+                  : rawAssetMarket === "KOSDAQ"
+                  ? "종목(KQ)"
+                  : "종목"
+                : "지수"}
             </span>
             {chartData.name ? (
               isStockMode || chartData.market === "ETF" || chartData.market === "US_ETF" ? (
@@ -5079,15 +5584,23 @@ export function AvwapChart() {
               Object.entries(activeDisplay.ma).map(([maName, val]) => {
                 if (val === null || val === undefined || !Number.isFinite(val)) return null;
                 const isHidden = hiddenMaKeys.has(maName);
+                const isSelected = !isHidden && selectedLineId === maName;
                 const color = MA_COLORS[maName] || "#94a3b8";
+                const maLabel = maName.replace("_", "");
                 return (
                   <button
                     key={maName}
                     type="button"
                     onClick={() => toggleMa(maName)}
-                    title={`클릭하여 ${maName.replace("_", "")} ${isHidden ? "표시" : "숨김"}`}
-                    className={`inline-flex items-center gap-1 transition-opacity cursor-pointer rounded px-0.5 hover:bg-slate-800/60 ${
-                      isHidden ? "opacity-35 line-through" : "hover:opacity-80"
+                    title={`클릭하여 ${maLabel} ${
+                      isHidden ? "표시" : isSelected ? "숨김" : "강조"
+                    }`}
+                    className={`inline-flex items-center gap-1 transition-all cursor-pointer rounded px-1 hover:bg-slate-800/60 ${
+                      isHidden
+                        ? "opacity-35 line-through"
+                        : isSelected
+                        ? "bg-slate-700/90 ring-1 ring-white/60 font-bold"
+                        : "hover:opacity-80"
                     }`}
                   >
                     <span style={{ color: isHidden ? "#64748b" : color }} className="font-semibold">
@@ -5483,47 +5996,59 @@ export function AvwapChart() {
           {/* Panel 1: Drawdown / MDD */}
           {showMdd && (
             <div className={`w-full shrink-0 relative border-b ${panelBorderClass} ${panelBgClass}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 px-2 py-0.5 rounded border backdrop-blur-sm shadow-sm ${
-                isLight ? "bg-white/90 border-gray-300 text-gray-800" : "bg-gray-900/80 border-gray-800 text-gray-300"
-              }`}>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => togglePanelBadge("mdd")}
+                title={expandedPanels.mdd ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 px-2 py-0.5 rounded border backdrop-blur-sm shadow-sm cursor-pointer select-none ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-800" : "bg-gray-900/80 border-gray-800 text-gray-300"
+                }`}
+              >
                 <span className={`text-[11px] font-bold ${isLight ? "text-gray-800" : "text-gray-300"}`}>
                   낙폭 ({ddPeriod === "52w" ? "52주" : ddPeriod === "3y" ? "3년" : "전기간"})
                 </span>
-                <div className={`flex items-center gap-0.5 ml-1 p-0.5 rounded border ${isLight ? "bg-gray-100 border-gray-200" : "bg-gray-950 border-gray-800"}`}>
-                  <button
-                    type="button"
-                    onClick={() => setDdPeriod("52w")}
-                    className={`px-1.5 py-0.5 text-[10px] font-medium rounded transition-colors ${
-                      ddPeriod === "52w"
-                        ? "bg-sky-600 text-white font-bold shadow-sm"
-                        : "text-gray-400 hover:text-gray-200"
-                    }`}
+                {expandedPanels.mdd && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className={`flex items-center gap-0.5 ml-1 p-0.5 rounded border ${isLight ? "bg-gray-100 border-gray-200" : "bg-gray-950 border-gray-800"}`}
                   >
-                    52주 (기본)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDdPeriod("3y")}
-                    className={`px-1.5 py-0.5 text-[10px] font-medium rounded transition-colors ${
-                      ddPeriod === "3y"
-                        ? "bg-sky-600 text-white font-bold shadow-sm"
-                        : "text-gray-400 hover:text-gray-200"
-                    }`}
-                  >
-                    3년
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDdPeriod("all")}
-                    className={`px-1.5 py-0.5 text-[10px] font-medium rounded transition-colors ${
-                      ddPeriod === "all"
-                        ? "bg-sky-600 text-white font-bold shadow-sm"
-                        : "text-gray-400 hover:text-gray-200"
-                    }`}
-                  >
-                    전기간
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => setDdPeriod("52w")}
+                      className={`px-1.5 py-0.5 text-[10px] font-medium rounded transition-colors ${
+                        ddPeriod === "52w"
+                          ? "bg-sky-600 text-white font-bold shadow-sm"
+                          : "text-gray-400 hover:text-gray-200"
+                      }`}
+                    >
+                      52주 (기본)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDdPeriod("3y")}
+                      className={`px-1.5 py-0.5 text-[10px] font-medium rounded transition-colors ${
+                        ddPeriod === "3y"
+                          ? "bg-sky-600 text-white font-bold shadow-sm"
+                          : "text-gray-400 hover:text-gray-200"
+                      }`}
+                    >
+                      3년
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDdPeriod("all")}
+                      className={`px-1.5 py-0.5 text-[10px] font-medium rounded transition-colors ${
+                        ddPeriod === "all"
+                          ? "bg-sky-600 text-white font-bold shadow-sm"
+                          : "text-gray-400 hover:text-gray-200"
+                      }`}
+                    >
+                      전기간
+                    </button>
+                  </div>
+                )}
+                <span className="text-[9px] opacity-60">{expandedPanels.mdd ? "▾" : "▸"}</span>
               </div>
               <div data-chart-id="mdd" className="w-full" />
             </div>
@@ -5532,34 +6057,46 @@ export function AvwapChart() {
           {/* Panel 1.5: Mansfield RS vs Benchmark Index (Stocks/ETFs only) */}
           {isAssetSymbol && showMansfield && (
             <div className={`w-full shrink-0 relative border-b ${panelBorderClass} ${panelBgClass}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex flex-wrap items-center gap-2 text-[11px] font-bold px-2 py-0.5 rounded border ${
-                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/70 border-gray-800 text-gray-300"
-              }`}>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => togglePanelBadge("mansfield")}
+                title={expandedPanels.mansfield ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                className={`absolute top-1.5 left-3 z-10 flex flex-wrap items-center gap-2 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer select-none ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/70 border-gray-800 text-gray-300"
+                }`}
+              >
                 <span className="text-blue-400">Mansfield RS</span>
-                {!isUsAsset ? (
-                  <div className="inline-flex items-center bg-gray-800/80 rounded p-0.5 border border-gray-700/70">
-                    {KR_BENCHMARK_OPTIONS.map((bm) => (
-                      <button
-                        key={bm.id}
-                        type="button"
-                        onClick={() => setKrBenchmarkChoice(bm.id)}
-                        className={`px-1.5 py-0.5 text-[10px] font-bold rounded transition-colors ${
-                          krBenchmarkChoice === bm.id
-                            ? "bg-blue-600 text-white shadow-sm"
-                            : "text-gray-400 hover:text-gray-200"
-                        }`}
-                      >
-                        {bm.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
-                    isLight ? "bg-gray-100 text-gray-700 border border-gray-300" : "bg-gray-800 text-gray-300 border border-gray-700"
-                  }`}>
-                    S&amp;P500
-                  </span>
+                {expandedPanels.mansfield && (
+                  !isUsAsset ? (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center bg-gray-800/80 rounded p-0.5 border border-gray-700/70"
+                    >
+                      {KR_BENCHMARK_OPTIONS.map((bm) => (
+                        <button
+                          key={bm.id}
+                          type="button"
+                          onClick={() => setKrBenchmarkChoice(bm.id)}
+                          className={`px-1.5 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                            krBenchmarkChoice === bm.id
+                              ? "bg-blue-600 text-white shadow-sm"
+                              : "text-gray-400 hover:text-gray-200"
+                          }`}
+                        >
+                          {bm.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                      isLight ? "bg-gray-100 text-gray-700 border border-gray-300" : "bg-gray-800 text-gray-300 border border-gray-700"
+                    }`}>
+                      S&amp;P500
+                    </span>
+                  )
                 )}
+                <span className="text-[9px] opacity-60">{expandedPanels.mansfield ? "▾" : "▸"}</span>
               </div>
               <div data-chart-id="mansfield" className="w-full" />
             </div>
@@ -5567,9 +6104,15 @@ export function AvwapChart() {
 
           {/* Panel 2: Main Candlestick & AVWAP */}
           <div className={`w-full shrink-0 relative border-b ${panelBorderClass} ${panelBgClass}`}>
-            <div className={`absolute top-2 left-3 z-10 flex items-center gap-2 text-xs font-bold px-2.5 py-1 rounded border backdrop-blur-sm ${
-              isLight ? "bg-white/90 border-gray-300 text-gray-800 shadow-sm" : "bg-gray-900/70 border-gray-700/80 text-gray-300"
-            }`}>
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => togglePanelBadge("main")}
+              title={expandedPanels.main ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+              className={`absolute top-2 left-3 z-10 flex items-center gap-2 text-xs font-bold px-2 py-0.5 rounded border backdrop-blur-sm cursor-pointer select-none ${
+                isLight ? "bg-white/90 border-gray-300 text-gray-800 shadow-sm" : "bg-gray-900/70 border-gray-700/80 text-gray-300"
+              }`}
+            >
               {chartData?.name && (isStockMode || chartData.market === "ETF" || chartData.market === "US_ETF") ? (
                 <StockNameLink
                   name={chartData.name}
@@ -5591,29 +6134,19 @@ export function AvwapChart() {
                   {chartData?.name || (symbol ? symbol : market)}
                 </span>
               )}
-              <span className={isLight ? "text-blue-600" : "text-blue-400"}>{interval}</span>
-              <span className={`${isLight ? "text-purple-600" : "text-purple-400"} font-mono text-[11px]`}>[{priceScaleMode.toUpperCase()}]</span>
-              <span className={`${isLight ? "text-emerald-700" : "text-emerald-400"} font-bold text-[11px]`}>
-                {chartType === "hlc" ? "HLC (오닐)" : "Candle"}
-              </span>
-              <span className={isLight ? "text-gray-400" : "text-gray-500"}>|</span>
-              <span className={isLight ? "text-gray-600" : "text-gray-400"}>AVWAP & MAs</span>
+              {expandedPanels.main && (
+                <>
+                  <span className={isLight ? "text-blue-600" : "text-blue-400"}>{interval}</span>
+                  <span className={`${isLight ? "text-purple-600" : "text-purple-400"} font-mono text-[11px]`}>[{priceScaleMode.toUpperCase()}]</span>
+                  <span className={`${isLight ? "text-emerald-700" : "text-emerald-400"} font-bold text-[11px]`}>
+                    {chartType === "hlc" ? "HLC (오닐)" : "Candle"}
+                  </span>
+                  <span className={isLight ? "text-gray-400" : "text-gray-500"}>|</span>
+                  <span className={isLight ? "text-gray-600" : "text-gray-400"}>AVWAP & MAs</span>
+                </>
+              )}
+              <span className="text-[9px] opacity-60">{expandedPanels.main ? "▾" : "▸"}</span>
             </div>
-
-            {/* Highlighted Line Guide Badge */}
-            {selectedLineId && !isPickerMode && (
-              <div className="absolute top-2 right-4 z-20 flex items-center gap-2 bg-indigo-950/90 text-indigo-200 border border-indigo-500/80 px-3 py-1 rounded-lg text-xs font-bold shadow-xl backdrop-blur-md">
-                <span>✨ {mainLinesMapRef.current.get(selectedLineId)?.name || selectedLineId} 선 강조 중</span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedLineId(null)}
-                  className="ml-1 text-indigo-300 hover:text-white px-1.5 py-0.5 rounded bg-indigo-900/70 text-[10px] border border-indigo-700 hover:bg-indigo-800 transition-colors"
-                  title="강조 해제 (ESC 또는 빈 공간 클릭)"
-                >
-                  ✕ 해제
-                </button>
-              </div>
-            )}
 
             {/* Picker Mode Guide Badge */}
             {isPickerMode && (
@@ -5629,18 +6162,64 @@ export function AvwapChart() {
               </div>
             )}
 
-            <div data-chart-id="main" className={`w-full ${isPickerMode ? "cursor-crosshair" : ""}`} />
+            {/* Drawing Mode Guide Badge */}
+            {activeDrawingTool && (
+              <div className="absolute top-2 right-4 z-20 flex items-center gap-2 bg-sky-950/90 text-sky-200 border border-sky-500/80 px-3 py-1 rounded-lg text-xs font-bold shadow-lg animate-pulse backdrop-blur-md">
+                <span>
+                  ✏️{" "}
+                  {activeDrawingTool === "hline"
+                    ? "수평선: 차트 위치를 클릭하세요"
+                    : activeDrawingTool === "note"
+                    ? "메모: 차트 위치를 클릭하세요"
+                    : activeDrawingTool === "channel"
+                    ? `채널: ${draftDrawingPoints.length + 1}/3 지점을 클릭하세요`
+                    : `${activeDrawingTool === "fib" ? "피보나치" : "추세선"}: ${
+                        draftDrawingPoints.length === 0 ? "시작점" : "끝점"
+                      }을 클릭하세요`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveDrawingTool(null)}
+                  className="ml-1 text-sky-300 hover:text-white px-1.5 py-0.5 rounded bg-sky-900/60 text-[10px]"
+                >
+                  ESC 취소
+                </button>
+              </div>
+            )}
+
+            <AvwapNoteOverlays
+              notes={savedDrawings.filter((d) => d.drawing_type === "note")}
+              positions={notePositions}
+              editingNoteId={editingNoteId}
+              onSetEditingNoteId={setEditingNoteId}
+              onToggleCollapse={handleToggleNoteCollapse}
+              onSaveText={handleSaveNoteText}
+              onDelete={handleDeleteDrawing}
+            />
+
+            <div
+              data-chart-id="main"
+              className={`w-full ${isPickerMode || activeDrawingTool ? "cursor-crosshair" : ""}`}
+            />
           </div>
 
           {/* Panel HP: HP Deviation (이탈도) */}
           {showHp && (
             <div className={`w-full shrink-0 relative border-b ${panelBorderClass} ${panelBgClass}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
-                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
-              }`}>
+              <button
+                type="button"
+                onClick={() => togglePanelBadge("hp_dev")}
+                title={expandedPanels.hp_dev ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                }`}
+              >
                 <span className="text-pink-400 font-bold">HP 이탈도</span>
-                <span className="text-gray-400 font-mono text-[10px] hidden sm:inline">(100 = 추세 일치, &gt;100 상회, &lt;100 하회)</span>
-              </div>
+                {expandedPanels.hp_dev && (
+                  <span className="text-gray-400 font-mono text-[10px]">(100 = 추세 일치, &gt;100 상회, &lt;100 하회)</span>
+                )}
+                <span className="text-[9px] opacity-60">{expandedPanels.hp_dev ? "▾" : "▸"}</span>
+              </button>
               <div data-chart-id="hp_dev" className="w-full" />
             </div>
           )}
@@ -5648,22 +6227,34 @@ export function AvwapChart() {
           {/* Panel 3: Volume & VIX Fix */}
           {(showVolume || showVixFix) && (
             <div className={`w-full shrink-0 relative ${panelBgClass} ${showAmount || showRsi || showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
-                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
-              }`}>
+              <button
+                type="button"
+                onClick={() => togglePanelBadge("volume")}
+                title={expandedPanels.volume ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                }`}
+              >
                 <span>
-                  {showVolume && showVixFix
-                    ? "거래량 (막대) & VIX Fix (초록 점선)"
+                  {expandedPanels.volume
+                    ? showVolume && showVixFix
+                      ? "거래량 (막대) & VIX Fix (초록 점선)"
+                      : showVolume
+                      ? "거래량 (막대)"
+                      : "VIX Fix (초록 점선)"
+                    : showVolume && showVixFix
+                    ? "거래량·VIX"
                     : showVolume
-                    ? "거래량 (막대)"
-                    : "VIX Fix (초록 점선)"}
+                    ? "거래량"
+                    : "VIX Fix"}
                 </span>
-                {market.toLowerCase() === "sox" && !symbol && showVolume && (
+                {expandedPanels.volume && market.toLowerCase() === "sox" && !symbol && showVolume && (
                   <span className="text-[10px] font-normal text-sky-300 bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-800/60 font-mono">
                     [프록시: SOXX ETF 거래량]
                   </span>
                 )}
-              </div>
+                <span className="text-[9px] opacity-60">{expandedPanels.volume ? "▾" : "▸"}</span>
+              </button>
               <div data-chart-id="volume" className="w-full" />
             </div>
           )}
@@ -5671,24 +6262,34 @@ export function AvwapChart() {
           {/* Panel 4: Trading Amount (거래대금) & SMA50 */}
           {showAmount && (
             <div className={`w-full shrink-0 relative ${panelBgClass} ${showRsi || showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
-                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
-              }`}>
+              <button
+                type="button"
+                onClick={() => togglePanelBadge("amount")}
+                title={expandedPanels.amount ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                }`}
+              >
                 <span>거래대금 ({chartData?.amount_unit || "조원"})</span>
-                {market.toLowerCase() === "sox" && !symbol ? (
-                  <span className="text-[10px] font-normal text-sky-300 bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-800/60 font-mono">
-                    [프록시: SOXX ETF 거래대금]
-                  </span>
-                ) : Boolean(
-                  chartData?.amount_unit === "조$" ||
-                  (!symbol && ["sp500", "nasdaq100", "dow", "dow30"].includes(market.toLowerCase()))
-                ) && (
-                  <span className="text-[10px] font-normal text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-800/60 font-mono">
-                    [추정식: 종가(Close) × 거래량(Volume)]
-                  </span>
+                {expandedPanels.amount && (
+                  <>
+                    {market.toLowerCase() === "sox" && !symbol ? (
+                      <span className="text-[10px] font-normal text-sky-300 bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-800/60 font-mono">
+                        [프록시: SOXX ETF 거래대금]
+                      </span>
+                    ) : Boolean(
+                      chartData?.amount_unit === "조$" ||
+                      (!symbol && ["sp500", "nasdaq100", "dow", "dow30"].includes(market.toLowerCase()))
+                    ) && (
+                      <span className="text-[10px] font-normal text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-800/60 font-mono">
+                        [추정식: 종가(Close) × 거래량(Volume)]
+                      </span>
+                    )}
+                    <span>& SMA (주황 실선)</span>
+                  </>
                 )}
-                <span>& SMA (주황 실선)</span>
-              </div>
+                <span className="text-[9px] opacity-60">{expandedPanels.amount ? "▾" : "▸"}</span>
+              </button>
               <div data-chart-id="amount" className="w-full" />
             </div>
           )}
@@ -5696,14 +6297,22 @@ export function AvwapChart() {
           {/* Panel: RSI (Relative Strength Index) */}
           {showRsi && (
             <div className={`w-full shrink-0 relative ${panelBgClass} ${showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
-                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
-              }`}>
+              <button
+                type="button"
+                onClick={() => togglePanelBadge("rsi")}
+                title={expandedPanels.rsi ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                }`}
+              >
                 <span className="text-amber-400 font-bold">RSI ({rsiPeriod})</span>
-                <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
-                  (70: 과매수, 30: 과매도, 50: 중심선)
-                </span>
-              </div>
+                {expandedPanels.rsi && (
+                  <span className="text-gray-400 text-[10px] font-mono">
+                    (70: 과매수, 30: 과매도, 50: 중심선)
+                  </span>
+                )}
+                <span className="text-[9px] opacity-60">{expandedPanels.rsi ? "▾" : "▸"}</span>
+              </button>
               <div data-chart-id="rsi" className="w-full" />
             </div>
           )}
@@ -5711,14 +6320,22 @@ export function AvwapChart() {
           {/* Panel 5: MACD (12, 26, 9) */}
           {showMacd && (
             <div className={`w-full shrink-0 relative ${panelBgClass} ${showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
-                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
-              }`}>
+              <button
+                type="button"
+                onClick={() => togglePanelBadge("macd")}
+                title={expandedPanels.macd ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                }`}
+              >
                 <span className="text-blue-400 font-bold">MACD (12, 26, 9)</span>
-                <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
-                  (파랑: MACD, 주황 점선: Signal, 막대: Hist)
-                </span>
-              </div>
+                {expandedPanels.macd && (
+                  <span className="text-gray-400 text-[10px] font-mono">
+                    (파랑: MACD, 주황 점선: Signal, 막대: Hist)
+                  </span>
+                )}
+                <span className="text-[9px] opacity-60">{expandedPanels.macd ? "▾" : "▸"}</span>
+              </button>
               <div data-chart-id="macd" className="w-full" />
             </div>
           )}
@@ -5726,14 +6343,22 @@ export function AvwapChart() {
           {/* Panel 6: Stochastic Slow (5,3,3 / 10,6,6 / 20,12,12) */}
           {showStoc && (
             <div className={`w-full shrink-0 relative ${panelBgClass} ${showAtrM ? `border-b ${panelBorderClass}` : ""}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
-                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
-              }`}>
+              <button
+                type="button"
+                onClick={() => togglePanelBadge("stoch")}
+                title={expandedPanels.stoch ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                }`}
+              >
                 <span className="text-cyan-400 font-bold">Stochastic Slow</span>
-                <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
-                  (하늘: 5,3,3 / 주황: 10,6,6 / 로즈점선: 20,12,12)
-                </span>
-              </div>
+                {expandedPanels.stoch && (
+                  <span className="text-gray-400 text-[10px] font-mono">
+                    (하늘: 5,3,3 / 주황: 10,6,6 / 로즈점선: 20,12,12)
+                  </span>
+                )}
+                <span className="text-[9px] opacity-60">{expandedPanels.stoch ? "▾" : "▸"}</span>
+              </button>
               <div data-chart-id="stoch" className="w-full" />
             </div>
           )}
@@ -5741,14 +6366,22 @@ export function AvwapChart() {
           {/* Panel 7: ATR% Multiple from 50MA (ATR_M) */}
           {showAtrM && (
             <div className={`w-full shrink-0 relative ${panelBgClass} ${showAdx ? `border-b ${panelBorderClass}` : ""}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
-                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
-              }`}>
+              <button
+                type="button"
+                onClick={() => togglePanelBadge("atr_m")}
+                title={expandedPanels.atr_m ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                }`}
+              >
                 <span className="text-purple-400 font-bold">ATR_M (from 50MA)</span>
-                <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
-                  (7배: 과열/분할익절, 10배: 극단과열/강력익절)
-                </span>
-              </div>
+                {expandedPanels.atr_m && (
+                  <span className="text-gray-400 text-[10px] font-mono">
+                    (7배: 과열/분할익절, 10배: 극단과열/강력익절)
+                  </span>
+                )}
+                <span className="text-[9px] opacity-60">{expandedPanels.atr_m ? "▾" : "▸"}</span>
+              </button>
               <div data-chart-id="atr_m" className="w-full" />
             </div>
           )}
@@ -5756,14 +6389,22 @@ export function AvwapChart() {
           {/* Panel 8: ADX & DMI (ADX / +DI / -DI) */}
           {showAdx && (
             <div className={`w-full shrink-0 relative ${panelBgClass}`}>
-              <div className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
-                isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
-              }`}>
+              <button
+                type="button"
+                onClick={() => togglePanelBadge("adx")}
+                title={expandedPanels.adx ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                }`}
+              >
                 <span className="text-amber-400 font-bold">ADX & DMI (14)</span>
-                <span className="text-gray-400 text-[10px] hidden sm:inline font-mono">
-                  (노랑: ADX 추세강도, 초록: +DI 상승방향성, 빨강: -DI 하락방향성 / 20·25선)
-                </span>
-              </div>
+                {expandedPanels.adx && (
+                  <span className="text-gray-400 text-[10px] font-mono">
+                    (노랑: ADX 추세강도, 초록: +DI 상승방향성, 빨강: -DI 하락방향성 / 20·25선)
+                  </span>
+                )}
+                <span className="text-[9px] opacity-60">{expandedPanels.adx ? "▾" : "▸"}</span>
+              </button>
               <div data-chart-id="adx" className="w-full" />
             </div>
           )}

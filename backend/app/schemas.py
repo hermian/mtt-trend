@@ -495,6 +495,48 @@ class CustomAnchorResponse(BaseModel):
     updated_at: Optional[str] = None
 
 
+class ChartDrawingPoint(BaseModel):
+    time: str
+    price: float
+
+
+class ChartDrawingCreate(BaseModel):
+    market_or_symbol: str
+    drawing_type: str  # "hline" | "trendline" | "fib" | "channel" | "note"
+    points: List[ChartDrawingPoint]
+    text: Optional[str] = None
+    collapsed: bool = False
+    color: str = "#38bdf8"
+    line_width: int = 2
+    extend_right: bool = False
+    interval_mask: str = "ALL"
+
+
+class ChartDrawingUpdate(BaseModel):
+    points: Optional[List[ChartDrawingPoint]] = None
+    text: Optional[str] = None
+    collapsed: Optional[bool] = None
+    color: Optional[str] = None
+    line_width: Optional[int] = None
+    extend_right: Optional[bool] = None
+    interval_mask: Optional[str] = None
+
+
+class ChartDrawingResponse(BaseModel):
+    id: str
+    market_or_symbol: str
+    drawing_type: str
+    points: List[ChartDrawingPoint]
+    text: Optional[str] = None
+    collapsed: bool = False
+    color: str = "#38bdf8"
+    line_width: int = 2
+    extend_right: bool = False
+    interval_mask: str = "ALL"
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
 # --- 시총 TOP 30 (Market Cap Ranking) ---
 class Top30Stock(BaseModel):
     code: str

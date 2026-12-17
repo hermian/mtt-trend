@@ -999,6 +999,43 @@ export const api = {
     return data;
   },
 
+  // AVWAP Chart Drawings & Collapsible Notes API
+  getAvwapDrawings: async (target: string): Promise<ChartDrawingResponse[]> => {
+    const { data } = await apiClient.get<ChartDrawingResponse[]>("/api/charts/avwap/drawings", {
+      params: { target },
+    });
+    return data;
+  },
+
+  addAvwapDrawing: async (payload: ChartDrawingCreate): Promise<ChartDrawingResponse> => {
+    const { data } = await apiClient.post<ChartDrawingResponse>("/api/charts/avwap/drawings", payload);
+    return data;
+  },
+
+  updateAvwapDrawing: async (
+    id: string,
+    payload: ChartDrawingUpdate
+  ): Promise<ChartDrawingResponse> => {
+    const { data } = await apiClient.put<ChartDrawingResponse>(`/api/charts/avwap/drawings/${id}`, payload);
+    return data;
+  },
+
+  deleteAvwapDrawing: async (id: string): Promise<{ status: string; deleted_id: string }> => {
+    const { data } = await apiClient.delete<{ status: string; deleted_id: string }>(
+      `/api/charts/avwap/drawings/${id}`
+    );
+    return data;
+  },
+
+  resetAvwapDrawings: async (target: string): Promise<{ status: string; target: string; deleted_count: number }> => {
+    const { data } = await apiClient.post<{ status: string; target: string; deleted_count: number }>(
+      "/api/charts/avwap/drawings/reset",
+      null,
+      { params: { target } }
+    );
+    return data;
+  },
+
   // POST /api/charts/returns/compare
   compareReturns: async (
     req: ReturnComparisonRequest
@@ -1104,6 +1141,50 @@ export interface AvwapChartResponse {
 
 // 국내 개별주 AVWAP 가격 DB (선택 소스 우선, 없으면 백엔드가 나머지로 fallback)
 export type KrPriceSource = "stock_price" | "marcap";
+
+export type ChartDrawingType = "hline" | "trendline" | "fib" | "channel" | "note";
+
+export interface ChartDrawingPoint {
+  time: string;
+  price: number;
+}
+
+export interface ChartDrawingCreate {
+  market_or_symbol: string;
+  drawing_type: ChartDrawingType;
+  points: ChartDrawingPoint[];
+  text?: string | null;
+  collapsed?: boolean;
+  color?: string;
+  line_width?: number;
+  extend_right?: boolean;
+  interval_mask?: string;
+}
+
+export interface ChartDrawingUpdate {
+  points?: ChartDrawingPoint[];
+  text?: string | null;
+  collapsed?: boolean;
+  color?: string;
+  line_width?: number;
+  extend_right?: boolean;
+  interval_mask?: string;
+}
+
+export interface ChartDrawingResponse {
+  id: string;
+  market_or_symbol: string;
+  drawing_type: ChartDrawingType;
+  points: ChartDrawingPoint[];
+  text?: string | null;
+  collapsed: boolean;
+  color: string;
+  line_width: number;
+  extend_right: boolean;
+  interval_mask: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
 
 // Supply Demand (AVWAP 수급) Types
 export interface SupplyDemandSumPeriod {

@@ -32,6 +32,9 @@ from app.schemas import (
     CustomAnchorCreate,
     CustomAnchorUpdate,
     CustomAnchorResponse,
+    ChartDrawingCreate,
+    ChartDrawingUpdate,
+    ChartDrawingResponse,
     ReturnComparisonRequest,
     ReturnComparisonResponse,
     SupplyDemandResponse,
@@ -65,6 +68,14 @@ from app.utils.custom_anchor_utils import (
     delete_custom_anchor,
     suppress_system_anchor,
     reset_all_anchors,
+)
+from app.utils.drawing_utils import (
+    VALID_DRAWING_TYPES,
+    get_drawings,
+    create_drawing,
+    update_drawing,
+    delete_drawing,
+    reset_drawings,
 )
 from app.utils.valuation_band_utils import (
     ALLOWED_INDEXES,
@@ -1822,6 +1833,53 @@ def reset_custom_avwap_anchors(
     """
     success = reset_all_anchors(target)
     return {"status": "ok", "target": target}
+
+
+@router.get("/avwap/drawings", response_model=List[ChartDrawingResponse])
+def list_avwap_drawings(
+    target: str = Query(..., description="마켓 또는 종목코드 (예: kospi, sp500, 005930)"),
+):
+    """AVWAP 차트에 저장된 작도(추세선/수평선/피보나치/채널/텍스트 메모) 목록을 반환합니다."""
+    return get_drawings(target)
+
+
+@router.post("/avwap/drawings", response_model=ChartDrawingResponse)
+def add_avwap_drawing(payload: ChartDrawingCreate):
+    """AVWAP 차트 작도 또는 접이식 텍스트 메모를 저장합니다."""
+    if payload.drawing_type not in VALID_DRAWING_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"지원하지 않는 작도 유형입니다: {payload.drawing_type}",
+        )
+    if not payload.points:
+        raise HTTPException(status_code=400, detail="최소 1개 이상의 좌표가 필요합니다.")
+    return create_drawing(payload)
+
+
+@router.put("/avwap/drawings/{drawing_id}", response_model=ChartDrawingResponse)
+def edit_avwap_drawing(drawing_id: str, payload: ChartDrawingUpdate):
+    """기존 작도의 좌표, 텍스트, 접힘(collapsed) 상태 또는 스타일을 수정합니다."""
+    updated = update_drawing(drawing_id, payload)
+    if not updated:
+        raise HTTPException(status_code=404, detail="해당 작도를 찾을 수 없습니다.")
+    return updated
+
+
+@router.delete("/avwap/drawings/{drawing_id}")
+def remove_avwap_drawing(drawing_id: str):
+    """특정 작도를 삭제합니다."""
+    if not delete_drawing(drawing_id):
+        raise HTTPException(status_code=404, detail="해당 작도를 찾을 수 없습니다.")
+    return {"status": "ok", "deleted_id": drawing_id}
+
+
+@router.post("/avwap/drawings/reset")
+def reset_avwap_drawings(
+    target: str = Query(..., description="마켓 또는 종목코드 (예: kospi, sp500, 005930)"),
+):
+    """해당 대상의 모든 작도 및 메모를 초기화합니다."""
+    deleted = reset_drawings(target)
+    return {"status": "ok", "target": target, "deleted_count": deleted}
 
 
 @router.post("/returns/compare", response_model=ReturnComparisonResponse)

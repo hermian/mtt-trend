@@ -159,6 +159,8 @@ describe("AvwapChart Component", () => {
     expect(screen.getByText("HP 이탈도")).toBeInTheDocument();
     expect(screen.getByText(/낙폭\(52주\):/)).toBeInTheDocument();
     expect(screen.getByText("-4.2%")).toBeInTheDocument();
+    // Expand MDD badge to access period buttons
+    fireEvent.click(screen.getByText("낙폭 (52주)"));
     expect(screen.getByText("52주 (기본)")).toBeInTheDocument();
     expect(screen.getByText("3년")).toBeInTheDocument();
     expect(screen.getByText("전기간")).toBeInTheDocument();
@@ -377,11 +379,13 @@ describe("AvwapChart Component", () => {
     // Click SOX tab
     fireEvent.click(screen.getByText("SOX"));
 
-    // Volume panel badge
+    // Volume panel badge (expand to see proxy detail)
+    fireEvent.click(screen.getByText("거래량·VIX"));
     expect(screen.getByText("[프록시: SOXX ETF 거래량]")).toBeInTheDocument();
 
-    // Toggle on Amount panel
+    // Toggle on Amount panel (expand to see proxy detail)
     fireEvent.click(screen.getByText("거래대금"));
+    fireEvent.click(screen.getByText(/거래대금 \(/));
     expect(screen.getByText("[프록시: SOXX ETF 거래대금]")).toBeInTheDocument();
   });
 
@@ -493,12 +497,7 @@ describe("AvwapChart Component", () => {
       });
     }
 
-    // Banner appears indicating line is highlighted
-    expect(screen.getByText(/선 강조 중/)).toBeInTheDocument();
-
-    // Click release button
-    const releaseBtn = screen.getByText("✕ 해제");
-    fireEvent.click(releaseBtn);
+    // Floating highlight popup is disabled (OFF)
     expect(screen.queryByText(/선 강조 중/)).not.toBeInTheDocument();
   });
   it("allows toggling between KR and US search mode and updates search", () => {
@@ -1029,16 +1028,24 @@ describe("AvwapChart Component", () => {
     const ema10Btn = screen.getByRole("button", { name: /EMA10:/ });
     expect(ema10Btn).toBeInTheDocument();
     expect(ema10Btn).not.toHaveClass("line-through");
+    expect(ema10Btn.getAttribute("title")).toContain("강조");
 
-    // Click to toggle off
+    // 1st click: Normal -> Highlight (강조)
+    fireEvent.click(ema10Btn);
+    expect(ema10Btn).not.toHaveClass("line-through");
+    expect(ema10Btn).toHaveClass("ring-1");
+    expect(ema10Btn.getAttribute("title")).toContain("숨김");
+
+    // 2nd click: Highlight -> Hidden (숨김)
     fireEvent.click(ema10Btn);
     expect(ema10Btn).toHaveClass("line-through");
     expect(ema10Btn.getAttribute("title")).toContain("표시");
 
-    // Click to toggle on again
+    // 3rd click: Hidden -> Normal (표시)
     fireEvent.click(ema10Btn);
     expect(ema10Btn).not.toHaveClass("line-through");
-    expect(ema10Btn.getAttribute("title")).toContain("숨김");
+    expect(ema10Btn).not.toHaveClass("ring-1");
+    expect(ema10Btn.getAttribute("title")).toContain("강조");
   });
 
   it("toggles indicators, volume, vix fix, and drawdown when clicked in HUD legend", () => {
@@ -1059,7 +1066,8 @@ describe("AvwapChart Component", () => {
     fireEvent.click(vwapBtn);
     expect(vwapBtn).not.toHaveClass("line-through");
 
-    // 2. Vol toggle from HUD (toggles volume bars, keeping VIX Fix)
+    // 2. Vol toggle from HUD (expand volume badge once to check detailed titles)
+    fireEvent.click(screen.getByText("거래량·VIX"));
     expect(screen.getByText("거래량 (막대) & VIX Fix (초록 점선)")).toBeInTheDocument();
     const volBtn = screen.getAllByRole("button", { name: /Vol:/ })[0];
     expect(volBtn).not.toHaveClass("line-through");
@@ -1083,12 +1091,13 @@ describe("AvwapChart Component", () => {
     expect(volBtn).not.toHaveClass("line-through");
     expect(screen.getByText("거래량 (막대)")).toBeInTheDocument();
 
-    // Turn VIX Fix back on -> panel title becomes "거래량 (막대) & VIX Fix (초록 점선)"
+    // Turn VIX Fix back on -> panel title returns to "거래량 (막대) & VIX Fix (초록 점선)"
     fireEvent.click(vixBtn);
     expect(vixBtn).not.toHaveClass("line-through");
     expect(screen.getByText("거래량 (막대) & VIX Fix (초록 점선)")).toBeInTheDocument();
 
     // 4. MDD / 낙폭 toggle from HUD
+    fireEvent.click(screen.getByText("낙폭 (52주)"));
     expect(screen.getByText("52주 (기본)")).toBeInTheDocument();
     const mddBtn = screen.getByRole("button", { name: /낙폭\(52주\):/ });
     expect(mddBtn).toBeInTheDocument();
@@ -1227,7 +1236,9 @@ describe("AvwapChart Component", () => {
     }));
 
     const { unmount } = renderWithClient(<AvwapChart />);
-    expect(screen.getByRole("button", { name: "Mansfield RS" })).toBeInTheDocument();
+    const mansfieldBtns = screen.getAllByRole("button", { name: /Mansfield RS/ });
+    expect(mansfieldBtns.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(mansfieldBtns[mansfieldBtns.length - 1]);
     expect(screen.getAllByRole("button", { name: "KOSDAQ" }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByRole("button", { name: "NDX" }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByRole("button", { name: "SOX" }).length).toBeGreaterThanOrEqual(2);
@@ -1251,6 +1262,8 @@ describe("AvwapChart Component", () => {
     }));
 
     const res2 = renderWithClient(<AvwapChart />);
+    const mansfieldBtns2 = screen.getAllByRole("button", { name: /Mansfield RS/ });
+    fireEvent.click(mansfieldBtns2[mansfieldBtns2.length - 1]);
     const soxBtns = screen.getAllByRole("button", { name: "SOX" });
     expect(soxBtns.length).toBeGreaterThanOrEqual(2);
     fireEvent.click(soxBtns[soxBtns.length - 1]);
@@ -1271,6 +1284,8 @@ describe("AvwapChart Component", () => {
     }));
 
     renderWithClient(<AvwapChart />);
+    const mansfieldBtns3 = screen.getAllByRole("button", { name: /Mansfield RS/ });
+    fireEvent.click(mansfieldBtns3[mansfieldBtns3.length - 1]);
     expect(screen.getAllByText("S&P500").length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByRole("button", { name: "NDX" }).length).toBe(1);
   });
@@ -1430,5 +1445,165 @@ describe("AvwapChart Component", () => {
 
     renderWithClient(<AvwapChart />);
     expect(screen.queryByText(/강세/)).not.toBeInTheDocument();
+  });
+
+  it("작도 툴바(수평·추세·피보·채널·메모) 토글 및 접이식 메모 오버레이가 동작한다", async () => {
+    vi.spyOn(useAvwapChartModule, "useAvwapChart").mockReturnValue({
+      data: mockChartData as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    vi.spyOn(useAvwapChartModule, "useAvwapDrawings").mockReturnValue({
+      data: [
+        {
+          id: "drw_note1",
+          market_or_symbol: "kospi",
+          drawing_type: "note",
+          points: [{ time: "2024-01-02", price: 2610 }],
+          text: "돌파 메모",
+          collapsed: false,
+          color: "#38bdf8",
+          line_width: 2,
+          extend_right: false,
+          interval_mask: "ALL",
+        },
+        {
+          id: "drw_note2",
+          market_or_symbol: "kospi",
+          drawing_type: "note",
+          points: [{ time: "2024-01-02", price: 2600 }],
+          text: "숨겨진 메모",
+          collapsed: true,
+          color: "#f59e0b",
+          line_width: 2,
+          extend_right: false,
+          interval_mask: "ALL",
+        },
+      ],
+      isLoading: false,
+      error: null,
+    } as any);
+
+    renderWithClient(<AvwapChart />);
+
+    expect(screen.getByRole("button", { name: "수평" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "추세" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "피보" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "채널" })).toBeInTheDocument();
+    const noteToolBtn = screen.getByRole("button", { name: "📝메모" });
+    expect(noteToolBtn).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "추세" }));
+    expect(screen.getByText(/추세선: 시작점을 클릭하세요/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "ESC 취소" }));
+    expect(screen.queryByText(/추세선: 시작점을 클릭하세요/)).not.toBeInTheDocument();
+  });
+
+  it("국내 종목 배지에 KOSPI는 종목(KS), KOSDAQ은 종목(KQ)을 표시한다", () => {
+    const spy = vi.spyOn(useAvwapChartModule, "useAvwapChart").mockReturnValue({
+      data: { ...mockChartData, market: "KOSPI", symbol: "005930", name: "삼성전자" } as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    const { unmount } = renderWithClient(<AvwapChart />);
+    expect(screen.getByText("종목(KS)")).toBeInTheDocument();
+    unmount();
+
+    spy.mockReturnValue({
+      data: { ...mockChartData, market: "KOSDAQ", symbol: "263860", name: "지니언스" } as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    renderWithClient(<AvwapChart />);
+    expect(screen.getByText("종목(KQ)")).toBeInTheDocument();
+  });
+
+  it("일목균형표 버튼은 기본 OFF이며 클릭 시 ON/OFF 토글 및 구름대 계산이 동작한다", async () => {
+    localStorage.removeItem("mtt_ichimoku_enabled");
+    vi.spyOn(useAvwapChartModule, "useAvwapChart").mockReturnValue({
+      data: mockChartData as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    renderWithClient(<AvwapChart />);
+    const ichiBtn = screen.getByRole("button", { name: /일목균형표/ });
+    expect(ichiBtn).toBeInTheDocument();
+    expect(ichiBtn).toHaveClass("bg-gray-800");
+
+    fireEvent.click(ichiBtn);
+    expect(ichiBtn).toHaveClass("bg-red-500/20");
+    expect(localStorage.getItem("mtt_ichimoku_enabled")).toBe("true");
+
+    fireEvent.click(ichiBtn);
+    expect(ichiBtn).toHaveClass("bg-gray-800");
+    expect(localStorage.getItem("mtt_ichimoku_enabled")).toBe("false");
+    localStorage.removeItem("mtt_ichimoku_enabled");
+
+    // Individual line toggles popover (전환/기준/후행/선행1/선행2)
+    localStorage.removeItem("mtt_ichimoku_lines");
+    const ichiSettingsBtn = screen.getByTitle(/일목균형표 구성선/);
+    fireEvent.click(ichiSettingsBtn);
+    const tenkanCb = screen.getByLabelText(/전환선/);
+    const kijunCb = screen.getByLabelText(/기준선/);
+    const chikouCb = screen.getByLabelText(/후행스팬/);
+    const spanACb = screen.getByLabelText(/선행스팬1/);
+    const spanBCb = screen.getByLabelText(/선행스팬2/);
+    expect(tenkanCb).toBeChecked();
+    expect(kijunCb).toBeChecked();
+    expect(chikouCb).toBeChecked();
+    expect(spanACb).toBeChecked();
+    expect(spanBCb).toBeChecked();
+
+    fireEvent.click(tenkanCb);
+    fireEvent.click(spanBCb);
+    expect(tenkanCb).not.toBeChecked();
+    expect(spanBCb).not.toBeChecked();
+    expect(JSON.parse(localStorage.getItem("mtt_ichimoku_lines") || "{}")).toMatchObject({
+      tenkan: false,
+      kijun: true,
+      chikou: true,
+      spanA: true,
+      spanB: false,
+    });
+    localStorage.removeItem("mtt_ichimoku_lines");
+
+    const { calculateIchimoku } = await import("@/lib/ichimoku");
+    const bars = Array.from({ length: 60 }, (_, i) => ({
+      date: `2024-01-${String(i + 1).padStart(2, "0")}`,
+      high: 100 + i + 2,
+      low: 100 + i - 2,
+      close: 100 + i,
+    }));
+    const res = calculateIchimoku(bars);
+    expect(res.points.length).toBe(60 + 26);
+    expect(res.points[51 + 26].spanA).not.toBeNull();
+    expect(res.points[51 + 26].spanB).not.toBeNull();
+    expect(res.points[0].chikou).toBe(bars[26].close);
+  });
+
+  it("메인 차트 및 지표 좌상단 배지는 기본 접힘 상태이며 클릭 시 펼쳐진다", () => {
+    vi.spyOn(useAvwapChartModule, "useAvwapChart").mockReturnValue({
+      data: mockChartData as any,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    renderWithClient(<AvwapChart />);
+    expect(screen.queryByText("AVWAP & MAs")).not.toBeInTheDocument();
+
+    const expandBtns = screen.getAllByTitle("클릭하여 상세 펼치기");
+    fireEvent.click(expandBtns[1]); // main panel badge
+    expect(screen.getByText("AVWAP & MAs")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTitle("클릭하여 접기"));
+    expect(screen.queryByText("AVWAP & MAs")).not.toBeInTheDocument();
   });
 });

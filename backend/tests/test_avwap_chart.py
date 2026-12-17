@@ -575,3 +575,45 @@ def test_kr_stock_avwap_source_priority_and_fallback(monkeypatch):
     r3 = avwap_utils.load_stock_avwap_chart_data("005930", "1D", source="stock_price")
     assert r3 is not None and r3.source == "marcap"
     assert len(calls) == 2
+
+
+def test_avwap_drawings_crud_and_collapsed_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("MTT_USER_ANCHORS_DB_PATH", str(tmp_path / "test_drawings.db"))
+
+    # Create collapsible text note
+    res_create = client.post(
+        "/api/charts/avwap/drawings",
+        json={
+            "market_or_symbol": "005930",
+            "drawing_type": "note",
+            "points": [{"time": "2026-12-10", "price": 180000}],
+            "text": "돌파 매수 포인트",
+            "collapsed": False,
+            "color": "#f59e0b",
+        },
+    )
+    assert res_create.status_code == 200
+    note = res_create.json()
+    assert note["drawing_type"] == "note"
+    assert note["collapsed"] is False
+    assert note["text"] == "돌파 매수 포인트"
+
+    # Toggle collapsed via PUT
+    res_put = client.put(
+        f"/api/charts/avwap/drawings/{note['id']}",
+        json={"collapsed": True, "text": "수정된 메모"},
+    )
+    assert res_put.status_code == 200
+    assert res_put.json()["collapsed"] is True
+    assert res_put.json()["text"] == "수정된 메모"
+
+    # List drawings
+    res_list = client.get("/api/charts/avwap/drawings?target=005930")
+    assert res_list.status_code == 200
+    assert len(res_list.json()) == 1
+
+    # Delete & Reset
+    res_del = client.delete(f"/api/charts/avwap/drawings/{note['id']}")
+    assert res_del.status_code == 200
+    assert client.get("/api/charts/avwap/drawings?target=005930").json() == []
+

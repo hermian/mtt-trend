@@ -63,6 +63,7 @@ interface WicsIndexOverlayChartProps {
   height?: number;
   logY?: boolean;
   yFitMode?: YFitMode;
+  onSetStartDate?: (date: string) => void;
 }
 
 type RawPoint = { time: string; close: number };
@@ -155,6 +156,7 @@ export const WicsIndexOverlayChart = forwardRef<
     height = 520,
     logY = false,
     yFitMode = "focus",
+    onSetStartDate,
   },
   ref
 ) {
@@ -175,6 +177,7 @@ export const WicsIndexOverlayChart = forwardRef<
   const logYRef = useRef(logY);
   const onBoardRef = useRef(onLeaderboardChange);
   const onToggleRef = useRef(onToggleSelect);
+  const onSetStartDateRef = useRef(onSetStartDate);
   const fitPriceScaleRef = useRef<() => void>(() => {});
   const zoomPriceScaleRef = useRef<(f: number) => void>(() => {});
 
@@ -185,6 +188,7 @@ export const WicsIndexOverlayChart = forwardRef<
   logYRef.current = logY;
   onBoardRef.current = onLeaderboardChange;
   onToggleRef.current = onToggleSelect;
+  onSetStartDateRef.current = onSetStartDate;
 
   const [legendItems, setLegendItems] = useState<LeaderboardRow[]>([]);
   const [hover, setHover] = useState<{ time: string; wics: string; value: number } | null>(null);
@@ -530,6 +534,18 @@ export const WicsIndexOverlayChart = forwardRef<
     };
     host.addEventListener("wheel", onWheel, { passive: false });
 
+    const onDblClick = (e: MouseEvent) => {
+      if (!onSetStartDateRef.current) return;
+      const rect = host.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      if (x < 0 || x >= rect.width - PRICE_AXIS_HIT_PX) return;
+      const t = chart.timeScale().coordinateToTime(x as any);
+      if (typeof t === "string" && /^\d{4}-\d{2}-\d{2}/.test(t)) {
+        onSetStartDateRef.current(t.slice(0, 10));
+      }
+    };
+    host.addEventListener("dblclick", onDblClick);
+
     chart.timeScale().fitContent();
     requestAnimationFrame(() => {
       refreshForVisibleRange("settle");
@@ -547,6 +563,7 @@ export const WicsIndexOverlayChart = forwardRef<
     return () => {
       if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
       host.removeEventListener("wheel", onWheel);
+      host.removeEventListener("dblclick", onDblClick);
       window.removeEventListener("keydown", keyDown);
       window.removeEventListener("keyup", keyUp);
       chart.remove();
@@ -609,7 +626,7 @@ export const WicsIndexOverlayChart = forwardRef<
           </div>
         )}
       </div>
-      <div ref={containerRef} className="w-full" style={{ height }} />
+      <div ref={containerRef} data-testid="wics-overlay-chart-host" className="w-full" style={{ height }} />
     </div>
   );
 });

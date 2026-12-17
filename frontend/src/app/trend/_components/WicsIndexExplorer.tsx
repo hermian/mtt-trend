@@ -9,6 +9,7 @@ import {
   WicsIndexOverlayChartHandle,
   YFitMode,
 } from "./WicsIndexOverlayChart";
+import { AvwapStartDatePopover } from "./AvwapStartDatePopover";
 import clsx from "clsx";
 
 type Tf = "D" | "W" | "M";
@@ -52,6 +53,8 @@ export const WicsIndexExplorer: React.FC = () => {
   const [topN, setTopN] = useState<number>(5);
   const [showLegend, setShowLegend] = useState(true);
   const [loadAll, setLoadAll] = useState(false);
+  const [customStartDate, setCustomStartDate] = useState<string | null>(null);
+  const [showStartDatePopover, setShowStartDatePopover] = useState(false);
   const [logY, setLogY] = useState(false);
   const [yFitMode, setYFitMode] = useState<YFitMode>("focus");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -68,11 +71,14 @@ export const WicsIndexExplorer: React.FC = () => {
   const { data: meta } = useWicsIndexMeta();
 
   const queryRange = useMemo(() => {
+    if (customStartDate) {
+      return { startDate: customStartDate, endDate: meta?.max_date };
+    }
     if (!loadAll) {
       return { startDate: undefined as string | undefined, endDate: undefined as string | undefined };
     }
     return { startDate: meta?.min_date, endDate: meta?.max_date };
-  }, [loadAll, meta?.min_date, meta?.max_date]);
+  }, [customStartDate, loadAll, meta?.min_date, meta?.max_date]);
 
   const { data, isLoading, error, isFetching } = useWicsIndexAll({
     tf,
@@ -206,10 +212,13 @@ export const WicsIndexExplorer: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => setLoadAll((v) => !v)}
+          onClick={() => {
+            setCustomStartDate(null);
+            setLoadAll((v) => !v);
+          }}
           className={clsx(
             "px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-all",
-            loadAll
+            loadAll && !customStartDate
               ? "bg-blue-700/80 text-white border-blue-600"
               : "bg-black/30 text-gray-500 border-gray-800 hover:text-gray-300"
           )}
@@ -217,6 +226,38 @@ export const WicsIndexExplorer: React.FC = () => {
         >
           {loadAll ? "전체기간" : "최근구간"}
         </button>
+
+        {/* 시작일 캘린더 & 프리셋 팝오버 */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setShowStartDatePopover((v) => !v)}
+            className={clsx(
+              "px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-all",
+              customStartDate
+                ? "bg-emerald-700/80 text-white border-emerald-500"
+                : "bg-black/30 text-gray-400 border-gray-800 hover:text-gray-200"
+            )}
+            title="차트 시작일(기준일) 직접 지정 또는 차트 더블클릭"
+          >
+            {customStartDate ? `📅 ${customStartDate}` : "📅 시작일"}
+          </button>
+          <AvwapStartDatePopover
+            isOpen={showStartDatePopover}
+            onClose={() => setShowStartDatePopover(false)}
+            startDate={customStartDate ?? data?.sectors?.[0]?.points?.[0]?.time ?? meta?.min_date ?? ""}
+            minDate={meta?.min_date ?? ""}
+            maxDate={meta?.max_date ?? ""}
+            onSelectDate={(d) => {
+              setCustomStartDate(d);
+              setShowStartDatePopover(false);
+            }}
+            onReset={() => {
+              setCustomStartDate(null);
+              setShowStartDatePopover(false);
+            }}
+          />
+        </div>
         {selected.size > 0 && (
           <button
             type="button"
@@ -226,8 +267,8 @@ export const WicsIndexExplorer: React.FC = () => {
             선택 해제 ({selected.size})
           </button>
         )}
-        <div className="ml-auto text-[10px] text-gray-500 font-mono max-w-[280px] text-right leading-snug">
-          PC: 우측 가격축 휠=Y줌 · 축 드래그
+        <div className="ml-auto text-[10px] text-gray-500 font-mono max-w-[300px] text-right leading-snug">
+          PC: 우측 가격축 휠=Y줌 · 축 드래그 · 더블클릭=시작일
           <br />
           모바일: Y+/Y−/맞춤
           {isFetching && !isLoading ? " · updating…" : ""}
@@ -261,6 +302,7 @@ export const WicsIndexExplorer: React.FC = () => {
               height={chartHeight}
               logY={logY}
               yFitMode={yFitMode}
+              onSetStartDate={setCustomStartDate}
             />
             <p className="text-[10px] text-gray-600 px-2 pt-1 shrink-0">
               Source: stock_master.db / wics_daily_index · tf={data.tf} · weight={data.weight} ·{" "}

@@ -18,6 +18,8 @@ interface CanvasRenderingTarget2D {
 }
 
 const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+export const FIB_EXTENSION_LEVELS = [1.272, 1.618, 2, 2.618, 3.618, 4.236];
+const FIB_EXTENSION_COLOR = "#f472b6";
 
 /**
  * Resolve a YYYY-MM-DD date to its index in sortedDates, snapping to the nearest
@@ -167,6 +169,16 @@ export function hitTestDrawingDetail(
               return { drawingId: d.id, handleIndex: null };
             }
           }
+          const lowPrice = Math.min(price1, price2);
+          const range = Math.abs(price1 - price2);
+          if (range > 0) {
+            for (const ext of FIB_EXTENSION_LEVELS) {
+              const ly = series.priceToCoordinate(lowPrice + range * ext);
+              if (ly !== null && Math.abs(py - ly) <= threshold) {
+                return { drawingId: d.id, handleIndex: null };
+              }
+            }
+          }
         }
       }
     } else if (d.drawing_type === "channel" && d.points.length >= 3) {
@@ -228,7 +240,7 @@ export function computeDraggedPoints(
   if (drawingType === "hline") {
     const newPrice = coordToPrice(origPoints[0].y + deltaY);
     if (newPrice === null || !Number.isFinite(newPrice)) return null;
-    return [{ time: origPoints[0].time, price: newPrice }];
+    return [{ time: origPoints[0].time, price: Math.round(newPrice) }];
   }
 
   if (handleIndex !== null && handleIndex >= 0 && handleIndex < origPoints.length) {
@@ -302,7 +314,7 @@ class DrawingPaneRenderer implements IPrimitivePaneRenderer {
           ctx.stroke();
 
           ctx.font = "bold 10px sans-serif";
-          ctx.fillText(d.points[0].price.toLocaleString(undefined, { maximumFractionDigits: 2 }), 8, ay - 4);
+          ctx.fillText(Math.round(d.points[0].price).toLocaleString(undefined, { maximumFractionDigits: 0 }), 8, ay - 4);
           this._drawHandles(ctx, [{ x: mediaSize.width / 2, y: ay }], isSel);
         } else if (d.drawing_type === "trendline" && d.points.length >= 2) {
           const p1 = toXY(chart, series, d.points[0], sortedDates);
@@ -348,6 +360,33 @@ class DrawingPaneRenderer implements IPrimitivePaneRenderer {
               ay - 3
             );
           }
+
+          // Upside Fibonacci extension multiples above the top in pink
+          const lowPrice = Math.min(price1, price2);
+          const range = Math.abs(price1 - price2);
+          if (range > 0) {
+            ctx.save();
+            ctx.strokeStyle = FIB_EXTENSION_COLOR;
+            ctx.fillStyle = FIB_EXTENSION_COLOR;
+            ctx.setLineDash([4, 3]);
+            for (const ext of FIB_EXTENSION_LEVELS) {
+              const p = lowPrice + range * ext;
+              const ly = series.priceToCoordinate(p);
+              if (ly === null || ly < -20 || ly > mediaSize.height + 20) continue;
+              const ay = Math.round(ly) + 0.5;
+              ctx.beginPath();
+              ctx.moveTo(leftX, ay);
+              ctx.lineTo(rightX, ay);
+              ctx.stroke();
+              ctx.fillText(
+                `${(ext * 100).toFixed(1)}% (${p.toLocaleString(undefined, { maximumFractionDigits: 1 })})`,
+                leftX + 4,
+                ay - 3
+              );
+            }
+            ctx.restore();
+          }
+
           this._drawHandles(ctx, [p1, p2], isSel || isPreview);
         } else if (d.drawing_type === "channel" && d.points.length >= 2) {
           const p1 = toXY(chart, series, d.points[0], sortedDates);

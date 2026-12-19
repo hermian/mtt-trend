@@ -1355,6 +1355,40 @@ export function AvwapChart() {
     }
   }, [currentTarget, queryClient]);
 
+  const [hlinePriceInput, setHlinePriceInput] = useState<string>("");
+
+  useEffect(() => {
+    const sel = savedDrawings.find((d) => d.id === selectedDrawingId);
+    if (sel?.drawing_type === "hline" && sel.points.length > 0) {
+      setHlinePriceInput(String(Math.round(sel.points[0].price)));
+    } else {
+      setHlinePriceInput("");
+    }
+  }, [selectedDrawingId, savedDrawings]);
+
+  const handleApplyHlinePrice = useCallback(async () => {
+    const sel = drawingsRef.current.find((d) => d.id === selectedDrawingIdRef.current);
+    if (!sel || sel.drawing_type !== "hline" || sel.points.length === 0) return;
+    const parsed = Math.round(Number(hlinePriceInput.replace(/,/g, "").trim()));
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+
+    const nextPoints = [{ ...sel.points[0], price: parsed }];
+    const updatedList = drawingsRef.current.map((d) =>
+      d.id === sel.id ? { ...d, points: nextPoints } : d
+    );
+    drawingsRef.current = updatedList;
+    drawingPrimitiveRef.current?.setState(updatedList, null, sel.id, sortedDatesRef.current);
+    queryClient.setQueryData<ChartDrawingResponse[]>(["avwapDrawings", currentTarget], updatedList);
+    setHlinePriceInput(String(parsed));
+    try {
+      await api.updateAvwapDrawing(sel.id, { points: nextPoints });
+      await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+    } catch (e) {
+      console.error("Failed to update hline price:", e);
+      await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+    }
+  }, [currentTarget, hlinePriceInput, queryClient]);
+
   const handleChangeDrawingColor = useCallback(
     async (color: string) => {
       setDrawingColor(color);
@@ -2868,7 +2902,8 @@ export function AvwapChart() {
             if (tool && param.point && typeof (candleSeries as any).coordinateToPrice === "function") {
               const price = (candleSeries as any).coordinateToPrice(param.point.y);
               if (price !== null && Number.isFinite(price)) {
-                const nextPts = [...draftDrawingPointsRef.current, { time: clickedDate, price }];
+                const finalPrice = tool === "hline" ? Math.round(price) : price;
+                const nextPts = [...draftDrawingPointsRef.current, { time: clickedDate, price: finalPrice }];
                 const needed = tool === "hline" || tool === "note" ? 1 : tool === "channel" ? 3 : 2;
                 if (nextPts.length < needed) {
                   draftDrawingPointsRef.current = nextPts;
@@ -5497,6 +5532,32 @@ export function AvwapChart() {
               selDrawing?.drawing_type === "channel";
             return (
               <div className="inline-flex items-center gap-1">
+                {selDrawing?.drawing_type === "hline" && (
+                  <div className="inline-flex items-center gap-1 bg-gray-800/90 border border-sky-600/80 rounded-lg px-1.5 py-0.5">
+                    <span className="text-[10px] text-sky-300 font-bold">가격</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={hlinePriceInput}
+                      onChange={(e) => setHlinePriceInput(e.target.value.replace(/[^0-9,]/g, ""))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleApplyHlinePrice();
+                        }
+                      }}
+                      className="w-20 bg-gray-900 text-white font-mono text-[11px] px-1.5 py-0.5 rounded border border-gray-700 focus:outline-none focus:border-sky-400 text-right"
+                      title="수평선 가격을 정수로 입력 후 Enter"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyHlinePrice}
+                      className="px-1.5 py-0.5 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-bold"
+                    >
+                      적용
+                    </button>
+                  </div>
+                )}
                 {canExtend && (
                   <button
                     type="button"

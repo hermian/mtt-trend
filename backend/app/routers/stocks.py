@@ -606,7 +606,7 @@ def add_to_daily_focus(payload: DailyFocusAddRequest):
 
     entry_price = float(payload.entry_price) if payload.entry_price and payload.entry_price > 0 else None
     atr14 = float(payload.atr14) if payload.atr14 and payload.atr14 > 0 else None
-    stop_price = float(max(0.0, round(entry_price - atr14))) if entry_price and atr14 else None
+    stop_price = float(max(0.0, round(entry_price - 3 * atr14))) if entry_price and atr14 else None
     today = date_type.today().isoformat()
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 

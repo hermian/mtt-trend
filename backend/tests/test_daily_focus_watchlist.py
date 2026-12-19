@@ -43,10 +43,10 @@ def test_daily_focus_watchlist_add_check_and_duplicate(tmp_path, monkeypatch):
     assert res3.json()["added"] is False
     assert res3.json()["already_exists"] is True
 
-    # Verify DB row directly (stop_price = round(72000 - 1500.4) = 70500)
+    # Verify DB row directly (stop_price = round(72000 - 3 * 1500.4) = 67499)
     conn = sqlite3.connect(str(db_file))
     row = conn.execute(
         "SELECT code, name, status, entry_price, stop_price, atr14 FROM watch_items"
     ).fetchone()
     conn.close()
-    assert row == ("005930", "삼성전자", "관찰", 72000.0, 70500.0, 1500.4)
+    assert row == ("005930", "삼성전자", "관찰", 72000.0, 67499.0, 1500.4)

@@ -111,14 +111,28 @@ describe("drawingPrimitive hit-testing & drag math", () => {
       drawingId: "c1",
       handleIndex: null,
     });
+
+    // Fib upside extension hit (low=200, high=400, range=200 => 1.618x = 200 + 323.6 = 523.6 => y=476.4)
+    const fib = makeDrawing({
+      id: "f1",
+      drawing_type: "fib",
+      points: [
+        { time: "2026-01-02", price: 400 },
+        { time: "2026-01-04", price: 200 },
+      ],
+    });
+    expect(hitTestDrawingDetail(200, 1000 - 523.6, [fib], chart, series, DATES)).toEqual({
+      drawingId: "f1",
+      handleIndex: null,
+    });
   });
 
   it("computes hline vertical drag, single-handle resize, and clamped whole-body move", () => {
     const coordToPrice = (y: number) => 1000 - y;
 
-    // 1. hline vertical drag
+    // 1. hline vertical drag (rounded to integer — no decimals)
     const hlineOrig: DragPointSnapshot[] = [{ time: "2026-01-03", price: 500, logicalIndex: 2, y: 500 }];
-    const hlineNext = computeDraggedPoints("hline", hlineOrig, null, 2, 502, 5, 452, DATES, coordToPrice);
+    const hlineNext = computeDraggedPoints("hline", hlineOrig, null, 2, 502.4, 5, 452.1, DATES, coordToPrice);
     expect(hlineNext).toEqual([{ time: "2026-01-03", price: 550 }]);
 
     // 2. channel handle 1 drag (lengthening channel)

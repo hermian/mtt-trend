@@ -121,6 +121,8 @@ export function MobileSidebar({ isOpen, onClose }: MobileSidebarProps) {
     pathname.startsWith("/trend") && searchParams.get("tab") === "wics_ranking";
   const isWicsIndexActive =
     pathname.startsWith("/trend") && searchParams.get("tab") === "wics_index";
+  const isStockReturnsActive =
+    pathname.startsWith("/trend") && searchParams.get("tab") === "stock_returns";
   const isStockbeeMmActive =
     pathname.startsWith("/trend") && searchParams.get("tab") === "stockbee_mm";
   const isTop30Active =
@@ -531,6 +533,32 @@ export function MobileSidebar({ isOpen, onClose }: MobileSidebarProps) {
               <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
             </svg>
             <span className="truncate">WICS Index</span>
+          </Link>
+
+          <Link
+            href="/trend?tab=stock_returns"
+            onClick={onClose}
+            className={clsx(
+              "flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors text-sm h-10 w-full mt-2",
+              isStockReturnsActive
+                ? "bg-blue-600 text-white shadow-lg"
+                : "bg-blue-600/20 text-blue-400 hover:bg-blue-600/30 border border-blue-600/30"
+            )}
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="w-5 h-5 flex-shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <polyline points="23 6 13.5 15.5 8.5 10.5 1 18" />
+              <polyline points="17 6 23 6 23 12" />
+            </svg>
+            <span className="truncate">종목 수익률</span>
           </Link>
 
           <Link

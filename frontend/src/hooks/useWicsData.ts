@@ -52,24 +52,26 @@ export const useWicsIndexAll = (opts: {
   weight: string;
   startDate?: string;
   endDate?: string;
+  grouping?: "wics" | "theme" | "theme2";
   enabled?: boolean;
 }) => {
   return useQuery({
-    queryKey: ["wicsIndexAll", opts.tf, opts.weight, opts.startDate, opts.endDate],
+    queryKey: ["wicsIndexAll", opts.grouping ?? "wics", opts.tf, opts.weight, opts.startDate, opts.endDate],
     queryFn: () =>
       api.getWicsIndexAll({
         tf: opts.tf,
         weight: opts.weight,
         startDate: opts.startDate,
         endDate: opts.endDate,
+        grouping: opts.grouping,
       }),
     enabled: opts.enabled !== false,
   });
 };
 
-export const useWicsIndexMeta = () => {
+export const useWicsIndexMeta = (grouping: "wics" | "theme" | "theme2" = "wics") => {
   return useQuery({
-    queryKey: ["wicsIndexMeta"],
-    queryFn: () => api.getWicsIndexMeta(),
+    queryKey: ["wicsIndexMeta", grouping],
+    queryFn: () => api.getWicsIndexMeta(grouping),
   });
 };

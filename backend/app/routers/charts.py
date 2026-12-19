@@ -23,6 +23,8 @@ from app.schemas import (
     WicsIndexSectorSeries,
     WicsIndexOhlcPoint,
     WicsIndexMetaResponse,
+    StockReturnsMetaResponse,
+    StockReturnsTopResponse,
     MarketFlowResponse,
     MarketFlowPoint,
     ForeignFlowResponse,
@@ -48,6 +50,15 @@ from app.utils.cache_utils import cached_by_mtime
 from app.utils.wics_index_utils import (
     aggregate_closes_to_ohlc,
     default_lookback_start,
+    load_market_benchmark_series,
+)
+from app.utils.theme_index_utils import load_theme_index_all, load_theme_index_meta
+from app.utils.stock_return_index_utils import get_stock_returns_meta, load_stock_returns_top
+from app.utils.stock_heatmap_utils import (
+    PriceDbLockedError,
+    get_stock_price_db_path,
+    get_theme_db_path,
+    stock_heatmap_sources,
 )
 from app.utils.chart_utils import load_chart_data, load_chart_bytes
 from app.utils.above_ma_utils import load_above_ma_data, get_above_ma_db_path
@@ -1492,13 +1503,28 @@ def _load_wics_index_meta() -> Optional[WicsIndexMetaResponse]:
 
 
 @router.get("/wics-index/meta", response_model=WicsIndexMetaResponse)
-def get_wics_index_meta():
-    """wics_daily_index 섹터 목록 및 날짜 범위."""
+def get_wics_index_meta(
+    grouping: str = Query("wics", description="wics | theme | theme2"),
+):
+    """wics_daily_index / 테마 / 테마2 섹터 목록 및 날짜 범위."""
+    grp = grouping if grouping in ("wics", "theme", "theme2") else "wics"
     empty = WicsIndexMetaResponse(sectors=[], min_date=None, max_date=None)
+    if grp in ("theme", "theme2"):
+        mtime = max(file_mtime(get_stock_price_db_path()), file_mtime(get_theme_db_path()))
+        result = cached_by_mtime(
+            _WICS_INDEX_META_CACHE,
+            4,
+            (grp,),
+            mtime,
+            lambda: load_theme_index_meta(grp),  # type: ignore[arg-type]
+            should_cache=lambda v: v is not None,
+        )
+        return result if result is not None else empty
+
     result = cached_by_mtime(
         _WICS_INDEX_META_CACHE,
-        1,
-        (),
+        4,
+        ("wics",),
         file_mtime(get_stock_master_db_path()),
         _load_wics_index_meta,
         should_cache=lambda v: v is not None,
@@ -1585,6 +1611,7 @@ def _load_wics_index_all(
                 )
             )
 
+        sectors.extend(load_market_benchmark_series(eff_start, eff_end, tf_u))  # type: ignore[arg-type]
         return WicsIndexAllResponse(tf=tf_u, weight=weight_u, sectors=sectors)
     except Exception as e:
         print(f"Error loading WICS index all: {e}")
@@ -1600,13 +1627,15 @@ def get_wics_index_all(
     end_date: Optional[str] = Query(None, description="종료일 YYYY-MM-DD"),
     tf: str = Query("D", description="D | W | M"),
     weight: str = Query("MC", description="MC | EW"),
+    grouping: str = Query("wics", description="wics | theme | theme2"),
 ):
     """
-    전 WICS 섹터 지수 시계열(절대 레벨). rebase는 클라이언트 책임.
+    전 WICS 섹터(또는 테마/테마2) 지수 시계열(절대 레벨). rebase는 클라이언트 책임.
     tf=W|M 이면 일별 close를 OHLC로 집계한다.
     대용량 응답(~2.58MB)이므로 raw JSON 및 pre-compressed gzip 바이트를 캐시하여
     FastAPI 직렬화(96ms)와 GZipMiddleware 압축(110ms)을 모두 우회한다.
     """
+    grp = grouping if grouping in ("wics", "theme", "theme2") else "wics"
     tf_u = (tf or "D").upper()
     if tf_u not in ("D", "W", "M"):
         tf_u = "D"
@@ -1614,14 +1643,22 @@ def get_wics_index_all(
     if weight_u not in ("MC", "EW"):
         weight_u = "MC"
 
-    cache_key = (start_date, end_date, tf_u, weight_u)
-    current_mtime = file_mtime(get_stock_master_db_path())
+    cache_key = (grp, start_date, end_date, tf_u, weight_u)
+    current_mtime = (
+        max(file_mtime(get_stock_price_db_path()), file_mtime(get_theme_db_path()))
+        if grp in ("theme", "theme2")
+        else file_mtime(get_stock_master_db_path())
+    )
 
     cached = _WICS_INDEX_ALL_CACHE.get(cache_key)
     if cached is not None and cached[0] == current_mtime:
         raw_bytes, gz_bytes = cached[1], cached[2]
     else:
-        model = _load_wics_index_all(start_date, end_date, tf_u, weight_u)
+        model = (
+            load_theme_index_all(grp, start_date, end_date, tf_u, weight_u)  # type: ignore[arg-type]
+            if grp in ("theme", "theme2")
+            else _load_wics_index_all(start_date, end_date, tf_u, weight_u)
+        )
         if model is None:
             empty = WicsIndexAllResponse(tf=tf_u, weight=weight_u, sectors=[])
             return Response(
@@ -1648,6 +1685,78 @@ def get_wics_index_all(
         content=raw_bytes,
         media_type="application/json",
     )
+
+
+_STOCK_RETURNS_META_CACHE: dict = {}
+_STOCK_RETURNS_TOP_CACHE: dict = {}
+_STOCK_RETURNS_TOP_CACHE_MAX = 32
+
+
+@router.get("/stock-returns/meta", response_model=StockReturnsMetaResponse)
+def get_stock_returns_meta_endpoint():
+    """종목 수익률 Explorer 필터 메타(섹터/업종/테마/테마2, 날짜 범위)."""
+    return cached_by_mtime(
+        _STOCK_RETURNS_META_CACHE,
+        2,
+        "meta",
+        newest_mtime(*stock_heatmap_sources()),
+        get_stock_returns_meta,
+    )
+
+
+@router.get("/stock-returns/top", response_model=StockReturnsTopResponse)
+def get_stock_returns_top_endpoint(
+    period: str = Query("1M", description="1D | 5D | 1M | 3M | 6M | 12M | CUSTOM"),
+    tf: str = Query("D", description="D | W | M"),
+    limit: int = Query(50, ge=1, le=200, description="상위 종목 개수 (기본 50)"),
+    market: str = Query("ALL", description="ALL | KOSPI | KOSDAQ"),
+    sector: Optional[str] = Query(None, description="섹터 필터"),
+    industry: Optional[str] = Query(None, description="업종(WICS) 필터"),
+    theme: Optional[str] = Query(None, description="테마 필터"),
+    theme2: Optional[str] = Query(None, description="테마2(커스텀) 필터"),
+    marcap_min: Optional[float] = Query(None, description="시가총액 하한 (억원)"),
+    marcap_max: Optional[float] = Query(None, description="시가총액 상한 (억원)"),
+    start_date: Optional[str] = Query(None, description="시작일 YYYY-MM-DD"),
+    end_date: Optional[str] = Query(None, description="종료일 YYYY-MM-DD"),
+):
+    """필터 조건에 맞는 종목 중 기간 수익률 상위 N개 시계열 + KOSPI/KOSDAQ 벤치마크."""
+    cache_key = (
+        period,
+        tf,
+        limit,
+        market,
+        sector,
+        industry,
+        theme,
+        theme2,
+        marcap_min,
+        marcap_max,
+        start_date,
+        end_date,
+    )
+    try:
+        return cached_by_mtime(
+            _STOCK_RETURNS_TOP_CACHE,
+            _STOCK_RETURNS_TOP_CACHE_MAX,
+            cache_key,
+            newest_mtime(*stock_heatmap_sources()),
+            lambda: load_stock_returns_top(
+                period=period,
+                tf=tf,
+                limit=limit,
+                market=market,
+                sector=sector,
+                industry=industry,
+                theme=theme,
+                theme2=theme2,
+                marcap_min=marcap_min,
+                marcap_max=marcap_max,
+                start_date=start_date,
+                end_date=end_date,
+            ),
+        )
+    except PriceDbLockedError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/stocks/search", response_model=List[StockSearchResult])

@@ -656,6 +656,9 @@ export function LeaderboardPanel({
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar">
         {rows.map((r) => {
           const active = selected.has(r.wics);
+          const isKospi = r.wics === "KOSPI";
+          const isKosdaq = r.wics === "KOSDAQ";
+          const isBenchmark = isKospi || isKosdaq;
           return (
             <div
               key={r.wics}
@@ -675,28 +678,47 @@ export function LeaderboardPanel({
               }}
               className={clsx(
                 "w-full flex items-center gap-1.5 px-2.5 py-1.5 text-left text-[11px] border-b border-gray-800/40 hover:bg-gray-800/60 transition-colors cursor-pointer",
+                isKospi && "bg-amber-950/25",
+                isKosdaq && "bg-cyan-950/25",
                 active && "bg-gray-800/80 ring-1 ring-inset ring-yellow-500/40"
               )}
             >
               <span
                 className="w-2 h-2 rounded-full shrink-0"
                 style={{
-                  backgroundColor: r.color === GHOST_COLOR ? "#6b7280" : r.color,
+                  backgroundColor: isKospi
+                    ? "#fbbf24"
+                    : isKosdaq
+                      ? "#22d3ee"
+                      : r.color === GHOST_COLOR
+                        ? "#6b7280"
+                        : r.color,
                 }}
               />
-              <span className="flex-1 truncate text-gray-300" title={`${r.rank}. ${r.wics}`}>
+              <span
+                className={clsx(
+                  "flex-1 truncate",
+                  isKospi
+                    ? "font-bold text-amber-300"
+                    : isKosdaq
+                      ? "font-bold text-cyan-300"
+                      : "text-gray-300"
+                )}
+                title={`${r.rank}. ${r.wics}`}
+              >
                 {r.rank}. {r.wics}
               </span>
               <span
                 className={clsx(
                   "font-mono shrink-0",
+                  isBenchmark && "font-bold",
                   r.ret >= 0 ? "text-red-400" : "text-blue-400"
                 )}
               >
                 {r.ret >= 0 ? "+" : ""}
                 {(r.ret * 100).toFixed(1)}%
               </span>
-              {onOpenStocks && (
+              {onOpenStocks && !isBenchmark && (
                 <button
                   type="button"
                   title={`${r.wics} 구성 종목 보기`}

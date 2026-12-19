@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import type { IChartApi, ISeriesApi, SeriesType } from "lightweight-charts";
+import type { ChartDrawingResponse } from "@/lib/api";
+import {
+  computeDraggedPoints,
+  hitTestDrawingDetail,
+  resolveDateIndex,
+  type DragPointSnapshot,
+} from "../drawingPrimitive";
+
+const DATES = [
+  "2026-01-01",
+  "2026-01-02",
+  "2026-01-03",
+  "2026-01-04",
+  "2026-01-05",
+  "2026-01-06",
+  "2026-01-07",
+  "2026-01-08",
+  "2026-01-09",
+  "2026-01-10",
+];
+
+// Simple linear coordinate space: x = idx * 100, y = 1000 - price
+function makeMockChartAndSeries(paneWidth = 1000) {
+  const chart = {
+    timeScale: () => ({
+      width: () => paneWidth,
+      timeToCoordinate: (t: unknown) => {
+        const idx = DATES.indexOf(String(t));
+        return idx >= 0 ? idx * 100 : null;
+      },
+    }),
+  } as unknown as IChartApi;
+
+  const series = {
+    priceToCoordinate: (price: number) => 1000 - price,
+  } as unknown as ISeriesApi<SeriesType>;
+
+  return { chart, series };
+}
+
+function makeDrawing(
+  overrides: Partial<ChartDrawingResponse> & Pick<ChartDrawingResponse, "id" | "drawing_type" | "points">
+): ChartDrawingResponse {
+  return {
+    market_or_symbol: "005930",
+    collapsed: false,
+    color: "#38bdf8",
+    line_width: 2,
+    extend_right: false,
+    interval_mask: "ALL",
+    ...overrides,
+  };
+}
+
+describe("drawingPrimitive hit-testing & drag math", () => {
+  it("resolves exact, missing, and out-of-range dates to indices", () => {
+    expect(resolveDateIndex("2026-01-05", DATES)).toBe(4);
+    expect(resolveDateIndex("2025-12-01", DATES)).toBe(0);
+    expect(resolveDateIndex("2026-02-01", DATES)).toBe(9);
+    expect(resolveDateIndex("2026-01-05", [])).toBe(-1);
+  });
+
+  it("prioritizes handles over body and supports extend_right on trendline and channel", () => {
+    const { chart, series } = makeMockChartAndSeries(1000);
+    const trend = makeDrawing({
+      id: "t1",
+      drawing_type: "trendline",
+      extend_right: true,
+      points: [
+        { time: "2026-01-02", price: 200 }, // x=100, y=800
+        { time: "2026-01-04", price: 400 }, // x=300, y=600
+      ],
+    });
+    const channel = makeDrawing({
+      id: "c1",
+      drawing_type: "channel",
+      extend_right: true,
+      points: [
+        { time: "2026-01-02", price: 500 }, // x=100, y=500
+        { time: "2026-01-04", price: 500 }, // x=300, y=500
+        { time: "2026-01-03", price: 600 }, // x=200, y=400 (dy = -100)
+      ],
+    });
+
+    // Endpoint handle hit on trendline
+    expect(hitTestDrawingDetail(302, 598, [trend], chart, series, DATES)).toEqual({
+      drawingId: "t1",
+      handleIndex: 1,
+    });
+
+    // Extended ray body hit on trendline (x=500 -> y=400)
+    expect(hitTestDrawingDetail(500, 400, [trend], chart, series, DATES)).toEqual({
+      drawingId: "t1",
+      handleIndex: null,
+    });
+
+    // Channel handle 2 (width control)
+    expect(hitTestDrawingDetail(200, 400, [channel], chart, series, DATES)).toEqual({
+      drawingId: "c1",
+      handleIndex: 2,
+    });
+
+    // Channel extended parallel line hit (x=700, y=400) and midline (x=700, y=450)
+    expect(hitTestDrawingDetail(700, 400, [channel], chart, series, DATES)).toEqual({
+      drawingId: "c1",
+      handleIndex: null,
+    });
+    expect(hitTestDrawingDetail(700, 450, [channel], chart, series, DATES)).toEqual({
+      drawingId: "c1",
+      handleIndex: null,
+    });
+  });
+
+  it("computes hline vertical drag, single-handle resize, and clamped whole-body move", () => {
+    const coordToPrice = (y: number) => 1000 - y;
+
+    // 1. hline vertical drag
+    const hlineOrig: DragPointSnapshot[] = [{ time: "2026-01-03", price: 500, logicalIndex: 2, y: 500 }];
+    const hlineNext = computeDraggedPoints("hline", hlineOrig, null, 2, 502, 5, 452, DATES, coordToPrice);
+    expect(hlineNext).toEqual([{ time: "2026-01-03", price: 550 }]);
+
+    // 2. channel handle 1 drag (lengthening channel)
+    const chOrig: DragPointSnapshot[] = [
+      { time: "2026-01-02", price: 500, logicalIndex: 1, y: 500 },
+      { time: "2026-01-04", price: 500, logicalIndex: 3, y: 500 },
+      { time: "2026-01-03", price: 600, logicalIndex: 2, y: 400 },
+    ];
+    const chExtended = computeDraggedPoints("channel", chOrig, 1, 3, 500, 7, 460, DATES, coordToPrice);
+    expect(chExtended).toEqual([
+      { time: "2026-01-02", price: 500 },
+      { time: "2026-01-08", price: 540 },
+      { time: "2026-01-03", price: 600 },
+    ]);
+
+    // 3. whole-body move clamped to right edge without collapsing bar span
+    const chMoved = computeDraggedPoints("channel", chOrig, null, 2, 500, 20, 450, DATES, coordToPrice);
+    // maxOrig=3, maxIdx=9 => clampedDelta=6 => indices [7, 9, 8]
+    expect(chMoved).toEqual([
+      { time: "2026-01-08", price: 550 },
+      { time: "2026-01-10", price: 550 },
+      { time: "2026-01-09", price: 650 },
+    ]);
+  });
+});

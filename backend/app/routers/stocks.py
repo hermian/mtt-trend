@@ -7,7 +7,11 @@ Routes:
 """
 
 from collections import defaultdict
+from contextlib import closing
+from datetime import date as date_type, datetime
+import os
 from pathlib import Path
+import sqlite3
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,6 +22,9 @@ from app.database import get_db
 from app.models import ThemeDaily, ThemeStockDaily, SOURCE_52W, SOURCE_MTT
 from app.utils.mtime_utils import newest_mtime
 from app.schemas import (
+    DailyFocusAddRequest,
+    DailyFocusAddResponse,
+    DailyFocusStatusResponse,
     GroupActionItem,
     GroupActionResponse,
     IntersectionResponse,
@@ -526,4 +533,111 @@ def get_intersection(
         theme_count=len(themes_result),
         total_stock_count=total_stock_count,
         themes=themes_result,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Streamlit Watchlist DB ("Daily Focus") — ~/.cache/db/watchlist.db
+# ---------------------------------------------------------------------------
+
+_WATCHLIST_SCHEMA = """
+CREATE TABLE IF NOT EXISTS watch_groups (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS watch_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id    INTEGER NOT NULL REFERENCES watch_groups(id) ON DELETE CASCADE,
+    code        TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    added_date  TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT '관찰',
+    entry_price REAL,
+    sell_price  REAL,
+    stop_price  REAL,
+    atr14       REAL,
+    reason      TEXT NOT NULL DEFAULT '',
+    memo        TEXT NOT NULL DEFAULT '',
+    updated_at  TEXT,
+    UNIQUE(group_id, code)
+);
+"""
+_DAILY_FOCUS_GROUP = "Daily Focus"
+
+
+def _watchlist_db_path() -> Path:
+    override = os.environ.get("MTT_WATCHLIST_DB_PATH")
+    return Path(override) if override else (Path.home() / ".cache" / "db" / "watchlist.db")
+
+
+def _open_watchlist_db() -> sqlite3.Connection:
+    db_path = _watchlist_db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(_WATCHLIST_SCHEMA)
+    return conn
+
+
+@router.get("/watchlist/daily-focus", response_model=DailyFocusStatusResponse)
+def check_daily_focus(code: str = Query(..., min_length=1)):
+    clean_code = code.strip()
+    if not clean_code:
+        raise HTTPException(status_code=400, detail="종목코드가 비어 있습니다.")
+    with closing(_open_watchlist_db()) as conn:
+        row = conn.execute(
+            """SELECT 1 FROM watch_items wi
+               JOIN watch_groups wg ON wg.id = wi.group_id
+               WHERE wg.name = ? AND wi.code = ?
+               LIMIT 1""",
+            (_DAILY_FOCUS_GROUP, clean_code),
+        ).fetchone()
+    return DailyFocusStatusResponse(code=clean_code, in_daily_focus=row is not None)
+
+
+@router.post("/watchlist/daily-focus", response_model=DailyFocusAddResponse)
+def add_to_daily_focus(payload: DailyFocusAddRequest):
+    code = payload.code.strip()
+    name = (payload.name or code).strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="종목코드가 비어 있습니다.")
+
+    entry_price = float(payload.entry_price) if payload.entry_price and payload.entry_price > 0 else None
+    atr14 = float(payload.atr14) if payload.atr14 and payload.atr14 > 0 else None
+    stop_price = float(max(0.0, round(entry_price - atr14))) if entry_price and atr14 else None
+    today = date_type.today().isoformat()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    with closing(_open_watchlist_db()) as conn:
+        with conn:
+            row = conn.execute(
+                "SELECT id FROM watch_groups WHERE name = ?", (_DAILY_FOCUS_GROUP,)
+            ).fetchone()
+            if row:
+                gid = int(row["id"])
+            else:
+                cur = conn.execute(
+                    "INSERT INTO watch_groups(name, created_at) VALUES (?, ?)",
+                    (_DAILY_FOCUS_GROUP, now),
+                )
+                gid = int(cur.lastrowid or 0)
+
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO watch_items
+                   (group_id, code, name, added_date, status,
+                    entry_price, sell_price, stop_price, atr14,
+                    reason, memo, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (gid, code, name, today, "관찰", entry_price, None, stop_price, atr14, "", "", now),
+            )
+            added = cur.rowcount > 0
+
+    return DailyFocusAddResponse(
+        added=added,
+        already_exists=not added,
+        group_name=_DAILY_FOCUS_GROUP,
+        code=code,
+        name=name,
     )

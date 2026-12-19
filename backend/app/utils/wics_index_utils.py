@@ -86,3 +86,51 @@ def default_lookback_start(max_date: Optional[str], tf: Timeframe) -> Optional[s
     else:
         start = end - timedelta(days=60 * 31 + 30)
     return start.isoformat()
+
+
+def load_market_benchmark_series(
+    start_date: Optional[str],
+    end_date: Optional[str],
+    tf: Timeframe,
+) -> list:
+    """Load KOSPI & KOSDAQ index series as WicsIndexSectorSeries for comparison."""
+    from app.schemas import WicsIndexOhlcPoint, WicsIndexSectorSeries
+    from app.utils.avwap_utils import _load_index_raw_df
+
+    out: list[WicsIndexSectorSeries] = []
+    for market_key, label in (("kospi", "KOSPI"), ("kosdaq", "KOSDAQ")):
+        loaded = _load_index_raw_df(market_key)
+        if not loaded:
+            continue
+        df, _ = loaded
+        if df is None or df.empty or "Date" not in df.columns or "Close" not in df.columns:
+            continue
+        sub = df[["Date", "Close"]].dropna().copy()
+        sub["Date"] = sub["Date"].astype(str).str.slice(0, 10)
+        if start_date:
+            sub = sub[sub["Date"] >= start_date]
+        if end_date:
+            sub = sub[sub["Date"] <= end_date]
+        sub = sub.sort_values("Date")
+        if sub.empty:
+            continue
+        rows = list(zip(sub["Date"].tolist(), sub["Close"].astype(float).tolist()))
+        ohlc = aggregate_closes_to_ohlc(rows, tf)
+        if not ohlc:
+            continue
+        out.append(
+            WicsIndexSectorSeries(
+                WICS=label,
+                points=[
+                    WicsIndexOhlcPoint(
+                        time=pt["time"],
+                        open=round(pt["open"], 4),
+                        high=round(pt["high"], 4),
+                        low=round(pt["low"], 4),
+                        close=round(pt["close"], 4),
+                    )
+                    for pt in ohlc
+                ],
+            )
+        )
+    return out

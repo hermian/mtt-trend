@@ -9,7 +9,7 @@ import {
   SeriesType,
   Time,
 } from "lightweight-charts";
-import type { ChartDrawingResponse } from "@/lib/api";
+import type { ChartDrawingPoint, ChartDrawingResponse, ChartDrawingType } from "@/lib/api";
 
 interface CanvasRenderingTarget2D {
   useMediaCoordinateSpace(
@@ -20,23 +20,32 @@ interface CanvasRenderingTarget2D {
 const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 
 /**
- * Resolve a YYYY-MM-DD date to an X coordinate, snapping to the nearest bar
- * when the exact date is absent (e.g. drawing created on 1D viewed on 1W/1M).
+ * Resolve a YYYY-MM-DD date to its index in sortedDates, snapping to the nearest
+ * prior bar when the exact date is absent (e.g. 1D drawing viewed on 1W/1M).
  */
-export function resolveDateForTimeScale(dateStr: string, sortedDates: string[]): string {
-  if (sortedDates.length === 0) return dateStr;
-  if (dateStr <= sortedDates[0]) return sortedDates[0];
-  if (dateStr >= sortedDates[sortedDates.length - 1]) return sortedDates[sortedDates.length - 1];
+export function resolveDateIndex(dateStr: string, sortedDates: string[]): number {
+  if (sortedDates.length === 0) return -1;
+  if (dateStr <= sortedDates[0]) return 0;
+  if (dateStr >= sortedDates[sortedDates.length - 1]) return sortedDates.length - 1;
   let lo = 0;
   let hi = sortedDates.length - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     const d = sortedDates[mid];
-    if (d === dateStr) return d;
+    if (d === dateStr) return mid;
     if (d < dateStr) lo = mid + 1;
     else hi = mid - 1;
   }
-  return sortedDates[Math.max(0, hi)];
+  return Math.max(0, hi);
+}
+
+/**
+ * Resolve a YYYY-MM-DD date to an X coordinate, snapping to the nearest bar
+ * when the exact date is absent (e.g. drawing created on 1D viewed on 1W/1M).
+ */
+export function resolveDateForTimeScale(dateStr: string, sortedDates: string[]): string {
+  const idx = resolveDateIndex(dateStr, sortedDates);
+  return idx >= 0 ? sortedDates[idx] : dateStr;
 }
 
 function toXY(
@@ -61,6 +70,129 @@ function distToSegment(px: number, py: number, x1: number, y1: number, x2: numbe
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
+export interface DrawingHitResult {
+  drawingId: string;
+  /** Control-point index (0, 1, 2) if a handle was hit, or null for the drawing body */
+  handleIndex: number | null;
+}
+
+export interface DragPointSnapshot {
+  time: string;
+  price: number;
+  logicalIndex: number;
+  y: number;
+}
+
+function getExtendedEnd(
+  p1: { x: number; y: number },
+  p2: { x: number; y: number },
+  extendRight: boolean | undefined,
+  paneWidth: number
+): { endX: number; endY: number } {
+  if (extendRight && p2.x !== p1.x) {
+    const slope = (p2.y - p1.y) / (p2.x - p1.x);
+    const targetX = p2.x > p1.x ? paneWidth : 0;
+    return { endX: targetX, endY: p1.y + slope * (targetX - p1.x) };
+  }
+  return { endX: p2.x, endY: p2.y };
+}
+
+export function hitTestDrawingDetail(
+  px: number,
+  py: number,
+  drawings: ChartDrawingResponse[],
+  chart: IChartApi,
+  series: ISeriesApi<SeriesType>,
+  sortedDates: string[],
+  selectedId: string | null = null,
+  threshold: number = 8
+): DrawingHitResult | null {
+  const paneWidth = typeof chart.timeScale().width === "function" ? chart.timeScale().width() : 10000;
+  const handleRadius = Math.max(threshold, 10);
+
+  // Pass 1: Control-point handles (selected drawing first, then topmost)
+  const orderedForHandles = selectedId
+    ? [
+        ...drawings.filter((d) => d.id === selectedId),
+        ...drawings.filter((d) => d.id !== selectedId).reverse(),
+      ]
+    : [...drawings].reverse();
+
+  for (const d of orderedForHandles) {
+    if (d.drawing_type === "note" || d.drawing_type === "hline") continue;
+    const handleCount =
+      d.drawing_type === "channel"
+        ? Math.min(d.points.length, 3)
+        : Math.min(d.points.length, 2);
+    for (let idx = 0; idx < handleCount; idx++) {
+      const pt = toXY(chart, series, d.points[idx], sortedDates);
+      if (pt && Math.hypot(px - pt.x, py - pt.y) <= handleRadius) {
+        return { drawingId: d.id, handleIndex: idx };
+      }
+    }
+  }
+
+  // Pass 2: Drawing bodies (topmost first)
+  for (let i = drawings.length - 1; i >= 0; i--) {
+    const d = drawings[i];
+    if (d.drawing_type === "note") continue;
+    if (d.drawing_type === "hline" && d.points.length >= 1) {
+      if (px >= 0 && px <= paneWidth) {
+        const y = series.priceToCoordinate(d.points[0].price);
+        if (y !== null && Math.abs(py - y) <= threshold) {
+          return { drawingId: d.id, handleIndex: null };
+        }
+      }
+    } else if (d.drawing_type === "trendline" && d.points.length >= 2) {
+      const p1 = toXY(chart, series, d.points[0], sortedDates);
+      const p2 = toXY(chart, series, d.points[1], sortedDates);
+      if (p1 && p2) {
+        const { endX, endY } = getExtendedEnd(p1, p2, d.extend_right, paneWidth);
+        if (distToSegment(px, py, p1.x, p1.y, endX, endY) <= threshold) {
+          return { drawingId: d.id, handleIndex: null };
+        }
+      }
+    } else if (d.drawing_type === "fib" && d.points.length >= 2) {
+      const p1 = toXY(chart, series, d.points[0], sortedDates);
+      const p2 = toXY(chart, series, d.points[1], sortedDates);
+      if (p1 && p2) {
+        const left = Math.min(p1.x, p2.x);
+        const right = d.extend_right ? paneWidth : Math.max(p1.x, p2.x);
+        if (px >= left - threshold && px <= right + threshold) {
+          const price1 = d.points[0].price;
+          const price2 = d.points[1].price;
+          for (const lvl of FIB_LEVELS) {
+            const ly = series.priceToCoordinate(price2 + (price1 - price2) * lvl);
+            if (ly !== null && Math.abs(py - ly) <= threshold) {
+              return { drawingId: d.id, handleIndex: null };
+            }
+          }
+        }
+      }
+    } else if (d.drawing_type === "channel" && d.points.length >= 3) {
+      const p1 = toXY(chart, series, d.points[0], sortedDates);
+      const p2 = toXY(chart, series, d.points[1], sortedDates);
+      const p3 = toXY(chart, series, d.points[2], sortedDates);
+      if (p1 && p2 && p3) {
+        const { endX, endY } = getExtendedEnd(p1, p2, d.extend_right, paneWidth);
+        if (distToSegment(px, py, p1.x, p1.y, endX, endY) <= threshold) {
+          return { drawingId: d.id, handleIndex: null };
+        }
+        const dx = p2.x - p1.x;
+        const t = dx !== 0 ? (p3.x - p1.x) / dx : 0;
+        const dy = p3.y - (p1.y + t * (p2.y - p1.y));
+        if (distToSegment(px, py, p1.x, p1.y + dy, endX, endY + dy) <= threshold) {
+          return { drawingId: d.id, handleIndex: null };
+        }
+        if (distToSegment(px, py, p1.x, p1.y + dy / 2, endX, endY + dy / 2) <= threshold) {
+          return { drawingId: d.id, handleIndex: null };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function hitTestDrawing(
   px: number,
   py: number,
@@ -70,45 +202,64 @@ export function hitTestDrawing(
   sortedDates: string[],
   threshold: number = 8
 ): string | null {
-  for (let i = drawings.length - 1; i >= 0; i--) {
-    const d = drawings[i];
-    if (d.drawing_type === "note") continue;
-    if (d.drawing_type === "hline" && d.points.length >= 1) {
-      const y = series.priceToCoordinate(d.points[0].price);
-      if (y !== null && Math.abs(py - y) <= threshold) return d.id;
-    } else if (d.drawing_type === "trendline" && d.points.length >= 2) {
-      const p1 = toXY(chart, series, d.points[0], sortedDates);
-      const p2 = toXY(chart, series, d.points[1], sortedDates);
-      if (p1 && p2 && distToSegment(px, py, p1.x, p1.y, p2.x, p2.y) <= threshold) return d.id;
-    } else if (d.drawing_type === "fib" && d.points.length >= 2) {
-      const p1 = toXY(chart, series, d.points[0], sortedDates);
-      const p2 = toXY(chart, series, d.points[1], sortedDates);
-      if (p1 && p2) {
-        const left = Math.min(p1.x, p2.x);
-        const right = Math.max(p1.x, p2.x);
-        if (px >= left - threshold && px <= right + threshold) {
-          const price1 = d.points[0].price;
-          const price2 = d.points[1].price;
-          for (const lvl of FIB_LEVELS) {
-            const ly = series.priceToCoordinate(price2 + (price1 - price2) * lvl);
-            if (ly !== null && Math.abs(py - ly) <= threshold) return d.id;
-          }
-        }
-      }
-    } else if (d.drawing_type === "channel" && d.points.length >= 3) {
-      const p1 = toXY(chart, series, d.points[0], sortedDates);
-      const p2 = toXY(chart, series, d.points[1], sortedDates);
-      const p3 = toXY(chart, series, d.points[2], sortedDates);
-      if (p1 && p2 && p3) {
-        if (distToSegment(px, py, p1.x, p1.y, p2.x, p2.y) <= threshold) return d.id;
-        const dx = p2.x - p1.x;
-        const t = dx !== 0 ? (p3.x - p1.x) / dx : 0;
-        const dy = p3.y - (p1.y + t * (p2.y - p1.y));
-        if (distToSegment(px, py, p1.x, p1.y + dy, p2.x, p2.y + dy) <= threshold) return d.id;
-      }
-    }
+  return hitTestDrawingDetail(px, py, drawings, chart, series, sortedDates, null, threshold)?.drawingId ?? null;
+}
+
+/**
+ * Compute updated drawing points while dragging either a single control-point handle
+ * or the entire drawing body. Uses pixel Y delta + coordToPrice so both Normal and
+ * Logarithmic price scales preserve visual shape.
+ */
+export function computeDraggedPoints(
+  drawingType: ChartDrawingType,
+  origPoints: DragPointSnapshot[],
+  handleIndex: number | null,
+  startLogical: number,
+  startY: number,
+  curLogical: number,
+  curY: number,
+  sortedDates: string[],
+  coordToPrice: (y: number) => number | null
+): ChartDrawingPoint[] | null {
+  if (origPoints.length === 0 || sortedDates.length === 0) return null;
+  const maxIdx = sortedDates.length - 1;
+  const deltaY = curY - startY;
+
+  if (drawingType === "hline") {
+    const newPrice = coordToPrice(origPoints[0].y + deltaY);
+    if (newPrice === null || !Number.isFinite(newPrice)) return null;
+    return [{ time: origPoints[0].time, price: newPrice }];
   }
-  return null;
+
+  if (handleIndex !== null && handleIndex >= 0 && handleIndex < origPoints.length) {
+    const newPrice = coordToPrice(curY);
+    if (newPrice === null || !Number.isFinite(newPrice)) return null;
+    const clampedIdx = Math.max(0, Math.min(maxIdx, Math.round(curLogical)));
+    return origPoints.map((p, i) =>
+      i === handleIndex
+        ? { time: sortedDates[clampedIdx], price: newPrice }
+        : { time: p.time, price: p.price }
+    );
+  }
+
+  // Whole-body translation: clamp logical delta once so bar span is preserved
+  const rawDeltaIdx = Math.round(curLogical) - Math.round(startLogical);
+  let minOrig = Infinity;
+  let maxOrig = -Infinity;
+  for (const p of origPoints) {
+    if (p.logicalIndex < minOrig) minOrig = p.logicalIndex;
+    if (p.logicalIndex > maxOrig) maxOrig = p.logicalIndex;
+  }
+  const clampedDelta = Math.max(-minOrig, Math.min(maxIdx - maxOrig, rawDeltaIdx));
+
+  const next: ChartDrawingPoint[] = [];
+  for (const p of origPoints) {
+    const newPrice = coordToPrice(p.y + deltaY);
+    if (newPrice === null || !Number.isFinite(newPrice)) return null;
+    const nextIdx = Math.max(0, Math.min(maxIdx, p.logicalIndex + clampedDelta));
+    next.push({ time: sortedDates[nextIdx], price: newPrice });
+  }
+  return next;
 }
 
 class DrawingPaneRenderer implements IPrimitivePaneRenderer {
@@ -152,19 +303,13 @@ class DrawingPaneRenderer implements IPrimitivePaneRenderer {
 
           ctx.font = "bold 10px sans-serif";
           ctx.fillText(d.points[0].price.toLocaleString(undefined, { maximumFractionDigits: 2 }), 8, ay - 4);
+          this._drawHandles(ctx, [{ x: mediaSize.width / 2, y: ay }], isSel);
         } else if (d.drawing_type === "trendline" && d.points.length >= 2) {
           const p1 = toXY(chart, series, d.points[0], sortedDates);
           const p2 = toXY(chart, series, d.points[1], sortedDates);
           if (!p1 || !p2) continue;
 
-          let endX = p2.x;
-          let endY = p2.y;
-          if (d.extend_right && p2.x !== p1.x) {
-            const slope = (p2.y - p1.y) / (p2.x - p1.x);
-            const targetX = p2.x > p1.x ? mediaSize.width : 0;
-            endX = targetX;
-            endY = p1.y + slope * (targetX - p1.x);
-          }
+          const { endX, endY } = getExtendedEnd(p1, p2, d.extend_right, mediaSize.width);
 
           ctx.beginPath();
           ctx.moveTo(p1.x, p1.y);
@@ -209,9 +354,11 @@ class DrawingPaneRenderer implements IPrimitivePaneRenderer {
           const p2 = toXY(chart, series, d.points[1], sortedDates);
           if (!p1 || !p2) continue;
 
+          const { endX, endY } = getExtendedEnd(p1, p2, d.extend_right, mediaSize.width);
+
           ctx.beginPath();
           ctx.moveTo(p1.x, p1.y);
-          ctx.lineTo(p2.x, p2.y);
+          ctx.lineTo(endX, endY);
           ctx.stroke();
 
           if (d.points.length >= 3) {
@@ -225,8 +372,8 @@ class DrawingPaneRenderer implements IPrimitivePaneRenderer {
               ctx.globalAlpha = 0.1;
               ctx.beginPath();
               ctx.moveTo(p1.x, p1.y);
-              ctx.lineTo(p2.x, p2.y);
-              ctx.lineTo(p2.x, p2.y + dy);
+              ctx.lineTo(endX, endY);
+              ctx.lineTo(endX, endY + dy);
               ctx.lineTo(p1.x, p1.y + dy);
               ctx.closePath();
               ctx.fill();
@@ -234,13 +381,13 @@ class DrawingPaneRenderer implements IPrimitivePaneRenderer {
 
               ctx.beginPath();
               ctx.moveTo(p1.x, p1.y + dy);
-              ctx.lineTo(p2.x, p2.y + dy);
+              ctx.lineTo(endX, endY + dy);
               ctx.stroke();
 
               ctx.beginPath();
               ctx.setLineDash([2, 3]);
               ctx.moveTo(p1.x, p1.y + dy / 2);
-              ctx.lineTo(p2.x, p2.y + dy / 2);
+              ctx.lineTo(endX, endY + dy / 2);
               ctx.stroke();
               ctx.setLineDash([]);
 

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createChart,
   IChartApi,
@@ -32,8 +32,12 @@ import {
 } from "@/lib/api";
 import {
   ChartDrawingPrimitive,
+  computeDraggedPoints,
   hitTestDrawing,
+  hitTestDrawingDetail,
   resolveDateForTimeScale,
+  resolveDateIndex,
+  type DragPointSnapshot,
 } from "@/lib/drawingPrimitive";
 import { AvwapNoteOverlays, type NoteScreenPos } from "./AvwapNoteOverlays";
 import { toChartTime, toFiniteNumber } from "./_lib/chartTime";
@@ -1219,6 +1223,48 @@ export function AvwapChart() {
   const currentTargetRef = useRef(currentTarget);
   currentTargetRef.current = currentTarget;
 
+  // Streamlit Watchlist ("Daily Focus") registration
+  const activeSymbolCode = chartData?.symbol || null;
+  const { data: dailyFocusStatus } = useQuery({
+    queryKey: ["dailyFocus", activeSymbolCode],
+    queryFn: () => api.checkDailyFocus(activeSymbolCode!),
+    enabled: !!activeSymbolCode,
+    staleTime: 30 * 1000,
+  });
+  const [isAddingDailyFocus, setIsAddingDailyFocus] = useState(false);
+  const [dailyFocusFeedback, setDailyFocusFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDailyFocusFeedback(null);
+  }, [activeSymbolCode]);
+
+  const handleAddDailyFocus = useCallback(async () => {
+    if (!activeSymbolCode || isAddingDailyFocus) return;
+    setIsAddingDailyFocus(true);
+    try {
+      const pts = chartData?.points;
+      const latestClose = pts && pts.length > 0 ? pts[pts.length - 1].close : null;
+      const res = await api.addToDailyFocus({
+        code: activeSymbolCode,
+        name: chartData?.name || activeSymbolCode,
+        entry_price: latestClose,
+        atr14: latestAtrMInfo?.atr14 ?? null,
+      });
+      queryClient.setQueryData(["dailyFocus", activeSymbolCode], {
+        code: activeSymbolCode,
+        in_daily_focus: true,
+      });
+      setDailyFocusFeedback(res.added ? "등록됨" : "이미 등록됨");
+      setTimeout(() => setDailyFocusFeedback(null), 2500);
+    } catch (e) {
+      console.error("Failed to add to Daily Focus:", e);
+      setDailyFocusFeedback("실패");
+      setTimeout(() => setDailyFocusFeedback(null), 2500);
+    } finally {
+      setIsAddingDailyFocus(false);
+    }
+  }, [activeSymbolCode, isAddingDailyFocus, chartData?.points, chartData?.name, latestAtrMInfo?.atr14, queryClient]);
+
   useEffect(() => {
     drawingsRef.current = savedDrawings;
     sortedDatesRef.current = chartData?.points?.map((p) => p.date) || [];
@@ -1308,6 +1354,33 @@ export function AvwapChart() {
       console.error("Failed to toggle extend_right:", e);
     }
   }, [currentTarget, queryClient]);
+
+  const handleChangeDrawingColor = useCallback(
+    async (color: string) => {
+      setDrawingColor(color);
+      const selId = selectedDrawingIdRef.current;
+      if (!selId) return;
+      const updatedList = drawingsRef.current.map((d) =>
+        d.id === selId ? { ...d, color } : d
+      );
+      drawingsRef.current = updatedList;
+      drawingPrimitiveRef.current?.setState(
+        updatedList,
+        null,
+        selId,
+        sortedDatesRef.current
+      );
+      queryClient.setQueryData<ChartDrawingResponse[]>(["avwapDrawings", currentTarget], updatedList);
+      try {
+        await api.updateAvwapDrawing(selId, { color });
+        await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+      } catch (e) {
+        console.error("Failed to update drawing color:", e);
+        await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+      }
+    },
+    [currentTarget, queryClient]
+  );
 
   const handleResetDrawings = useCallback(async () => {
     if (!confirm(`'${currentTarget}' 차트의 모든 작도 및 메모를 삭제하시겠습니까?`)) return;
@@ -1461,7 +1534,11 @@ export function AvwapChart() {
     };
     scrollArea.addEventListener("mouseleave", handleMouseLeave);
 
+    let cleanupDrawingDrag: (() => void) | null = null;
+
     const cleanup = () => {
+      cleanupDrawingDrag?.();
+      cleanupDrawingDrag = null;
       if (onCustomWheel) {
         scrollArea.removeEventListener("wheel", onCustomWheel);
       }
@@ -2279,6 +2356,171 @@ export function AvwapChart() {
             selectedDrawingIdRef.current,
             sortedDatesRef.current
           );
+
+          // Drag-to-edit existing drawings (control-point handles & whole-body move)
+          let isDraggingDrawing = false;
+          let cancelActiveDrag: (() => void) | null = null;
+
+          const handleDrawingHoverMove = (e: MouseEvent) => {
+            if (isDraggingDrawing) return;
+            if (isPickerModeRef.current || activeDrawingToolRef.current || drawingsRef.current.length === 0) {
+              if (el.style.cursor === "grab" || el.style.cursor === "move") {
+                el.style.cursor = "";
+              }
+              return;
+            }
+            const rect = el.getBoundingClientRect();
+            const px = e.clientX - rect.left;
+            const py = e.clientY - rect.top;
+            const hit = hitTestDrawingDetail(
+              px,
+              py,
+              drawingsRef.current,
+              chart,
+              candleSeries,
+              sortedDatesRef.current,
+              selectedDrawingIdRef.current
+            );
+            el.style.cursor = hit ? (hit.handleIndex !== null ? "grab" : "move") : "";
+          };
+
+          const handleDrawingMouseDown = (e: MouseEvent) => {
+            if (e.button !== 0 || e.shiftKey || isPickerModeRef.current || activeDrawingToolRef.current) return;
+            if (drawingsRef.current.length === 0) return;
+            const rect = el.getBoundingClientRect();
+            const px = e.clientX - rect.left;
+            const py = e.clientY - rect.top;
+            const paneWidth = typeof chart.timeScale().width === "function" ? chart.timeScale().width() : rect.width;
+            if (px < 0 || px > paneWidth) return;
+
+            const hit = hitTestDrawingDetail(
+              px,
+              py,
+              drawingsRef.current,
+              chart,
+              candleSeries,
+              sortedDatesRef.current,
+              selectedDrawingIdRef.current
+            );
+            if (!hit) return;
+
+            const targetDrawing = drawingsRef.current.find((d) => d.id === hit.drawingId);
+            if (!targetDrawing) return;
+            if (
+              typeof chart.timeScale().coordinateToLogical !== "function" ||
+              typeof (candleSeries as any).coordinateToPrice !== "function"
+            ) {
+              return;
+            }
+            const startLogical = chart.timeScale().coordinateToLogical(px);
+            if (startLogical === null || !Number.isFinite(startLogical)) return;
+
+            const dates = sortedDatesRef.current;
+            const origPoints: DragPointSnapshot[] = [];
+            for (const pt of targetDrawing.points) {
+              const logicalIndex = resolveDateIndex(pt.time, dates);
+              const y = candleSeries.priceToCoordinate(pt.price);
+              if (logicalIndex < 0 || y === null || !Number.isFinite(y)) return;
+              origPoints.push({ time: pt.time, price: pt.price, logicalIndex, y });
+            }
+
+            e.stopPropagation();
+            e.preventDefault();
+
+            setSelectedDrawingId(targetDrawing.id);
+            drawingPrim.setState(drawingsRef.current, null, targetDrawing.id, dates);
+
+            isDraggingDrawing = true;
+            el.style.cursor = "grabbing";
+
+            const startClientX = e.clientX;
+            const startClientY = e.clientY;
+            const startY = py;
+            let hasMoved = false;
+            let latestPoints: ChartDrawingPoint[] | null = null;
+
+            const onWindowMouseMove = (ev: MouseEvent) => {
+              if (!hasMoved && Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) < 3) {
+                return;
+              }
+              const curRect = el.getBoundingClientRect();
+              const curX = ev.clientX - curRect.left;
+              const curY = ev.clientY - curRect.top;
+              const curLogical = chart.timeScale().coordinateToLogical(curX);
+              if (curLogical === null || !Number.isFinite(curLogical)) return;
+
+              const nextPoints = computeDraggedPoints(
+                targetDrawing.drawing_type,
+                origPoints,
+                hit.handleIndex,
+                startLogical,
+                startY,
+                curLogical,
+                curY,
+                sortedDatesRef.current,
+                (y) => (candleSeries as any).coordinateToPrice(y)
+              );
+              if (!nextPoints) return;
+
+              hasMoved = true;
+              latestPoints = nextPoints;
+              const optimistic = drawingsRef.current.map((d) =>
+                d.id === targetDrawing.id ? { ...d, points: nextPoints } : d
+              );
+              drawingPrim.setState(optimistic, null, targetDrawing.id, sortedDatesRef.current);
+            };
+
+            const finishDrag = (commit: boolean) => {
+              window.removeEventListener("mousemove", onWindowMouseMove);
+              window.removeEventListener("mouseup", onWindowMouseUp);
+              window.removeEventListener("keydown", onWindowKeyDown, true);
+              cancelActiveDrag = null;
+              isDraggingDrawing = false;
+              el.style.cursor = "";
+
+              if (commit && hasMoved && latestPoints) {
+                const committedPoints = latestPoints;
+                const updatedList = drawingsRef.current.map((d) =>
+                  d.id === targetDrawing.id ? { ...d, points: committedPoints } : d
+                );
+                drawingsRef.current = updatedList;
+                drawingPrim.setState(updatedList, null, targetDrawing.id, sortedDatesRef.current);
+                const targetKey = currentTargetRef.current;
+                queryClient.setQueryData<ChartDrawingResponse[]>(["avwapDrawings", targetKey], updatedList);
+                api
+                  .updateAvwapDrawing(targetDrawing.id, { points: committedPoints })
+                  .then(() => queryClient.invalidateQueries({ queryKey: ["avwapDrawings", targetKey] }))
+                  .catch((err) => {
+                    console.error("Failed to update drawing:", err);
+                    queryClient.invalidateQueries({ queryKey: ["avwapDrawings", targetKey] });
+                  });
+              } else if (!commit) {
+                drawingPrim.setState(drawingsRef.current, null, selectedDrawingIdRef.current, sortedDatesRef.current);
+              }
+            };
+
+            const onWindowMouseUp = () => finishDrag(true);
+            const onWindowKeyDown = (ev: KeyboardEvent) => {
+              if (ev.key === "Escape") {
+                ev.stopPropagation();
+                finishDrag(false);
+              }
+            };
+
+            cancelActiveDrag = () => finishDrag(false);
+            window.addEventListener("mousemove", onWindowMouseMove);
+            window.addEventListener("mouseup", onWindowMouseUp);
+            window.addEventListener("keydown", onWindowKeyDown, true);
+          };
+
+          el.addEventListener("mousedown", handleDrawingMouseDown, true);
+          el.addEventListener("mousemove", handleDrawingHoverMove);
+          cleanupDrawingDrag = () => {
+            cancelActiveDrag?.();
+            el.removeEventListener("mousedown", handleDrawingMouseDown, true);
+            el.removeEventListener("mousemove", handleDrawingHoverMove);
+            el.style.cursor = "";
+          };
           if (typeof chart.timeScale().subscribeVisibleTimeRangeChange === "function") {
             chart.timeScale().subscribeVisibleTimeRangeChange(() => {
               syncNotePositions();
@@ -4531,6 +4773,35 @@ export function AvwapChart() {
                 </div>
               )}
             </div>
+
+            {activeSymbolCode && (
+              <button
+                type="button"
+                onClick={handleAddDailyFocus}
+                disabled={isAddingDailyFocus}
+                title={
+                  dailyFocusStatus?.in_daily_focus
+                    ? `${chartData?.name || activeSymbolCode}은 이미 Streamlit Daily Focus에 등록되어 있습니다`
+                    : `${chartData?.name || activeSymbolCode} → Streamlit Watchlist "Daily Focus" 원클릭 등록`
+                }
+                className={`px-2.5 py-1 rounded-lg border text-xs font-bold flex items-center gap-1 transition-all whitespace-nowrap ${
+                  dailyFocusStatus?.in_daily_focus
+                    ? "bg-emerald-950/70 border-emerald-600/80 text-emerald-300 hover:bg-emerald-900/70"
+                    : "bg-amber-950/60 border-amber-600/70 text-amber-200 hover:bg-amber-900/70 hover:text-white"
+                } disabled:opacity-60`}
+              >
+                <span>🎯</span>
+                <span>
+                  {isAddingDailyFocus
+                    ? "등록중..."
+                    : dailyFocusFeedback
+                    ? `Daily Focus ${dailyFocusFeedback}`
+                    : dailyFocusStatus?.in_daily_focus
+                    ? "Daily Focus ✓"
+                    : "Daily Focus"}
+                </span>
+              </button>
+            )}
           </div>
 
 
@@ -5207,7 +5478,7 @@ export function AvwapChart() {
                 <button
                   key={c}
                   type="button"
-                  onClick={() => setDrawingColor(c)}
+                  onClick={() => handleChangeDrawingColor(c)}
                   title={`작도 색상 ${c}`}
                   style={{ backgroundColor: c }}
                   className={`w-3 h-3 rounded-full transition-transform ${
@@ -5218,29 +5489,39 @@ export function AvwapChart() {
             </div>
           </div>
 
-          {selectedDrawingId && (
-            <div className="inline-flex items-center gap-1">
-              {(savedDrawings.find((d) => d.id === selectedDrawingId)?.drawing_type === "trendline" ||
-                savedDrawings.find((d) => d.id === selectedDrawingId)?.drawing_type === "fib") && (
+          {selectedDrawingId && (() => {
+            const selDrawing = savedDrawings.find((d) => d.id === selectedDrawingId);
+            const canExtend =
+              selDrawing?.drawing_type === "trendline" ||
+              selDrawing?.drawing_type === "fib" ||
+              selDrawing?.drawing_type === "channel";
+            return (
+              <div className="inline-flex items-center gap-1">
+                {canExtend && (
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectedExtendRight}
+                    className={`px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                      selDrawing?.extend_right
+                        ? "bg-sky-600 text-white border-sky-400"
+                        : "bg-sky-900/70 hover:bg-sky-800 text-sky-200 border-sky-700"
+                    }`}
+                    title="선택된 작도 우측 연장 ON/OFF"
+                  >
+                    우측연장
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={handleToggleSelectedExtendRight}
-                  className="px-2 py-1 bg-sky-900/70 hover:bg-sky-800 text-sky-200 rounded-lg border border-sky-700 text-[11px] font-bold"
-                  title="선택된 작도 우측 연장 ON/OFF"
+                  onClick={() => handleDeleteDrawing(selectedDrawingId)}
+                  className="px-2 py-1 bg-rose-900/70 hover:bg-rose-800 text-rose-200 rounded-lg border border-rose-700 text-[11px] font-bold"
+                  title="선택된 작도 삭제 (Delete)"
                 >
-                  우측연장
+                  🗑 삭제
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => handleDeleteDrawing(selectedDrawingId)}
-                className="px-2 py-1 bg-rose-900/70 hover:bg-rose-800 text-rose-200 rounded-lg border border-rose-700 text-[11px] font-bold"
-                title="선택된 작도 삭제 (Delete)"
-              >
-                🗑 삭제
-              </button>
-            </div>
-          )}
+              </div>
+            );
+          })()}
 
           {savedDrawings.length > 0 && (
             <button

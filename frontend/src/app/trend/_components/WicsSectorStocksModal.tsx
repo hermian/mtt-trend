@@ -8,6 +8,7 @@ import type { StockHeatmapItem } from "@/lib/api";
 
 export interface WicsSectorStocksModalProps {
   wics: string;
+  grouping?: "industry" | "theme" | "theme2";
   startDate?: string;
   endDate?: string;
   onClose: () => void;
@@ -26,6 +27,7 @@ function formatMarcap(eok: number): string {
  */
 export function WicsSectorStocksModal({
   wics,
+  grouping = "industry",
   startDate,
   endDate,
   onClose,
@@ -41,7 +43,7 @@ export function WicsSectorStocksModal({
   }, [onClose]);
 
   const { data, isLoading, isError } = useStockHeatmap({
-    grouping: "industry",
+    grouping,
     period: startDate ? "CUSTOM" : "1M",
     startDate: startDate || undefined,
     endDate: endDate || undefined,

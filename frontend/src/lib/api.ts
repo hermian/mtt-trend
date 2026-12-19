@@ -334,6 +334,51 @@ export interface WicsIndexMetaResponse {
   max_date?: string;
 }
 
+export interface StockReturnsMetaResponse {
+  sectors: string[];
+  industries: string[];
+  themes: string[];
+  themes2: string[];
+  min_date?: string | null;
+  max_date?: string | null;
+}
+
+export interface StockReturnMetaItem {
+  code: string;
+  name: string;
+  market: string;
+  marcap: number;
+  sector: string;
+  industry: string;
+  period_return?: number | null;
+  rs?: number | null;
+}
+
+export interface StockReturnsTopResponse {
+  tf: string;
+  period: string;
+  effective_start_date?: string | null;
+  effective_end_date?: string | null;
+  total_filtered: number;
+  sectors: WicsIndexSectorSeries[];
+  stock_meta: Record<string, StockReturnMetaItem>;
+}
+
+export interface StockReturnsTopParams {
+  period?: HeatmapPeriod;
+  tf?: "D" | "W" | "M";
+  limit?: number;
+  market?: "ALL" | "KOSPI" | "KOSDAQ";
+  sector?: string;
+  industry?: string;
+  theme?: string;
+  theme2?: string;
+  marcapMin?: number | null;
+  marcapMax?: number | null;
+  startDate?: string | null;
+  endDate?: string | null;
+}
+
 export type HeatmapGrouping =
   | "sector"
   | "industry"
@@ -679,12 +724,13 @@ export const api = {
     return data;
   },
 
-  // GET /api/charts/wics-index/all?tf=&weight=&start_date=&end_date=
+  // GET /api/charts/wics-index/all?tf=&weight=&start_date=&end_date=&grouping=
   getWicsIndexAll: async (params?: {
     tf?: string;
     weight?: string;
     startDate?: string;
     endDate?: string;
+    grouping?: "wics" | "theme" | "theme2";
   }): Promise<WicsIndexAllResponse> => {
     const { data } = await apiClient.get<WicsIndexAllResponse>("/api/charts/wics-index/all", {
       params: {
@@ -692,13 +738,45 @@ export const api = {
         weight: params?.weight,
         start_date: params?.startDate,
         end_date: params?.endDate,
+        grouping: params?.grouping,
       },
     });
     return data;
   },
 
-  getWicsIndexMeta: async (): Promise<WicsIndexMetaResponse> => {
-    const { data } = await apiClient.get<WicsIndexMetaResponse>("/api/charts/wics-index/meta");
+  getWicsIndexMeta: async (
+    grouping?: "wics" | "theme" | "theme2"
+  ): Promise<WicsIndexMetaResponse> => {
+    const { data } = await apiClient.get<WicsIndexMetaResponse>("/api/charts/wics-index/meta", {
+      params: grouping ? { grouping } : undefined,
+    });
+    return data;
+  },
+
+  getStockReturnsMeta: async (): Promise<StockReturnsMetaResponse> => {
+    const { data } = await apiClient.get<StockReturnsMetaResponse>("/api/charts/stock-returns/meta");
+    return data;
+  },
+
+  getStockReturnsTop: async (
+    params?: StockReturnsTopParams
+  ): Promise<StockReturnsTopResponse> => {
+    const { data } = await apiClient.get<StockReturnsTopResponse>("/api/charts/stock-returns/top", {
+      params: {
+        period: params?.period,
+        tf: params?.tf,
+        limit: params?.limit,
+        market: params?.market,
+        sector: params?.sector || undefined,
+        industry: params?.industry || undefined,
+        theme: params?.theme || undefined,
+        theme2: params?.theme2 || undefined,
+        marcap_min: params?.marcapMin ?? undefined,
+        marcap_max: params?.marcapMax ?? undefined,
+        start_date: params?.startDate || undefined,
+        end_date: params?.endDate || undefined,
+      },
+    });
     return data;
   },
   // GET /api/dates → { dates: string[] }
@@ -1046,6 +1124,22 @@ export const api = {
     );
     return data;
   },
+
+  // Streamlit Watchlist ("Daily Focus") API
+  checkDailyFocus: async (code: string): Promise<DailyFocusStatusResponse> => {
+    const { data } = await apiClient.get<DailyFocusStatusResponse>("/api/stocks/watchlist/daily-focus", {
+      params: { code },
+    });
+    return data;
+  },
+
+  addToDailyFocus: async (payload: DailyFocusAddRequest): Promise<DailyFocusAddResponse> => {
+    const { data } = await apiClient.post<DailyFocusAddResponse>(
+      "/api/stocks/watchlist/daily-focus",
+      payload
+    );
+    return data;
+  },
 };
 
 
@@ -1184,6 +1278,26 @@ export interface ChartDrawingResponse {
   interval_mask: string;
   created_at?: string | null;
   updated_at?: string | null;
+}
+
+export interface DailyFocusAddRequest {
+  code: string;
+  name: string;
+  entry_price?: number | null;
+  atr14?: number | null;
+}
+
+export interface DailyFocusAddResponse {
+  added: boolean;
+  already_exists: boolean;
+  group_name: string;
+  code: string;
+  name: string;
+}
+
+export interface DailyFocusStatusResponse {
+  code: string;
+  in_daily_focus: boolean;
 }
 
 // Supply Demand (AVWAP 수급) Types

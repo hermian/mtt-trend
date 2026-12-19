@@ -16,6 +16,7 @@ import clsx from "clsx";
 type Tf = "D" | "W" | "M";
 type Weight = "MC" | "EW";
 type ChartType = "line" | "candle";
+type IndexGrouping = "wics" | "theme" | "theme2";
 
 function ToggleGroup<T extends string>({
   value,
@@ -48,6 +49,7 @@ function ToggleGroup<T extends string>({
 
 export const WicsIndexExplorer: React.FC = () => {
   const chartRef = useRef<WicsIndexOverlayChartHandle>(null);
+  const [grouping, setGrouping] = useState<IndexGrouping>("wics");
   const [tf, setTf] = useState<Tf>("D");
   const [weight, setWeight] = useState<Weight>("MC");
   const [chartType, setChartType] = useState<ChartType>("line");
@@ -70,7 +72,7 @@ export const WicsIndexExplorer: React.FC = () => {
     return () => window.removeEventListener("resize", update);
   }, []);
 
-  const { data: meta } = useWicsIndexMeta();
+  const { data: meta } = useWicsIndexMeta(grouping);
 
   const queryRange = useMemo(() => {
     if (customStartDate) {
@@ -85,6 +87,7 @@ export const WicsIndexExplorer: React.FC = () => {
   const { data, isLoading, error, isFetching } = useWicsIndexAll({
     tf,
     weight,
+    grouping,
     startDate: queryRange.startDate,
     endDate: queryRange.endDate,
   });
@@ -107,6 +110,19 @@ export const WicsIndexExplorer: React.FC = () => {
   return (
     <div className="flex flex-col h-full min-h-0 gap-3 p-3 md:p-4 overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 bg-gray-900/60 border border-gray-800 rounded-xl p-3">
+        <ToggleGroup
+          value={grouping}
+          onChange={(next) => {
+            setGrouping(next);
+            setSelected(new Set());
+            setStocksModalWics(null);
+          }}
+          options={[
+            { id: "wics", label: "WICS" },
+            { id: "theme", label: "테마" },
+            { id: "theme2", label: "테마2" },
+          ]}
+        />
         <ToggleGroup
           value={tf}
           onChange={setTf}
@@ -307,8 +323,8 @@ export const WicsIndexExplorer: React.FC = () => {
               onSetStartDate={setCustomStartDate}
             />
             <p className="text-[10px] text-gray-600 px-2 pt-1 shrink-0">
-              Source: stock_master.db / wics_daily_index · tf={data.tf} · weight={data.weight} ·{" "}
-              {data.sectors.length} sectors
+              Source: {grouping === "wics" ? "stock_master.db / wics_daily_index" : `stock_price.duckdb / ${grouping}`} · tf={data.tf} · weight={data.weight} ·{" "}
+              {data.sectors.length} {grouping === "wics" ? "sectors" : "themes"}
               {meta?.min_date ? ` · ${meta.min_date} ~ ${meta.max_date}` : ""}
               {logY ? " · logY" : ""}
             </p>
@@ -326,6 +342,7 @@ export const WicsIndexExplorer: React.FC = () => {
       {stocksModalWics && (
         <WicsSectorStocksModal
           wics={stocksModalWics}
+          grouping={grouping === "wics" ? "industry" : grouping}
           startDate={customStartDate ?? undefined}
           endDate={meta?.max_date ?? undefined}
           onClose={() => setStocksModalWics(null)}

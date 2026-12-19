@@ -241,6 +241,36 @@ class WicsIndexMetaResponse(BaseModel):
     max_date: Optional[str] = None
 
 
+class StockReturnsMetaResponse(BaseModel):
+    sectors: List[str]
+    industries: List[str]
+    themes: List[str]
+    themes2: List[str]
+    min_date: Optional[str] = None
+    max_date: Optional[str] = None
+
+
+class StockReturnMetaItem(BaseModel):
+    code: str
+    name: str
+    market: str
+    marcap: float
+    sector: str
+    industry: str
+    period_return: Optional[float] = None
+    rs: Optional[int] = None
+
+
+class StockReturnsTopResponse(BaseModel):
+    tf: str
+    period: str
+    effective_start_date: Optional[str] = None
+    effective_end_date: Optional[str] = None
+    total_filtered: int = 0
+    sectors: List[WicsIndexSectorSeries]
+    stock_meta: Dict[str, StockReturnMetaItem] = {}
+
+
 # --- Theme Schemas ---
 class ThemeDailyItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -839,5 +869,27 @@ class TrendUpBreadthResponse(BaseModel):
     breadth_data: List[TrendUpBreadthPoint]
     distribution_daily: DistributionStats
     distribution_5ma: DistributionStats
+
+
+# --- Streamlit Watchlist (Daily Focus) ---
+class DailyFocusAddRequest(BaseModel):
+    code: str
+    name: str
+    entry_price: Optional[float] = None
+    atr14: Optional[float] = None
+
+
+class DailyFocusAddResponse(BaseModel):
+    added: bool
+    already_exists: bool
+    group_name: str = "Daily Focus"
+    code: str
+    name: str
+
+
+class DailyFocusStatusResponse(BaseModel):
+    code: str
+    in_daily_focus: bool
+
 
 

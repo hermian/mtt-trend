@@ -138,4 +138,18 @@ describe("WicsIndexExplorer start date controls", () => {
       expect.stringContaining("symbol=035420")
     );
   });
+
+  it("switches grouping between WICS, 테마, and 테마2", () => {
+    render(<WicsIndexExplorer />);
+
+    fireEvent.click(screen.getByRole("button", { name: "테마" }));
+    expect(useWicsAllSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ grouping: "theme" })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "테마2" }));
+    expect(useWicsAllSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ grouping: "theme2" })
+    );
+  });
 });

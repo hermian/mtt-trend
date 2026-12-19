@@ -99,6 +99,11 @@ const WicsIndexExplorer = dynamic(
   { ssr: false, loading: () => <TabLoading label="WICS 인덱스 탐색기" /> }
 );
 
+const StockReturnExplorer = dynamic(
+  () => import("./_components/StockReturnExplorer").then((m) => m.StockReturnExplorer),
+  { ssr: false, loading: () => <TabLoading label="종목 수익률 탐색기" /> }
+);
+
 const StockbeeMmPanel = dynamic(
   () => import("./_components/StockbeeMmPanel").then((m) => m.StockbeeMmPanel),
   { ssr: false, loading: () => <TabLoading label="Stockbee MM" /> }
@@ -184,6 +189,8 @@ function TrendPageContent() {
       ? "wics_ranking"
       : rawTab === "wics_index"
       ? "wics_index"
+      : rawTab === "stock_returns"
+      ? "stock_returns"
       : rawTab === "market_flow"
       ? "market_flow"
       : rawTab === "foreign_flow"
@@ -242,7 +249,7 @@ function TrendPageContent() {
       {/* --- Main Content Area --- */}
       <main className="flex-1 flex flex-col overflow-hidden">
         {/* Header Bar - 차트 및 독립 탭일 때는 숨김 처리하여 공간 확보 */}
-        {activeTab !== "chart" && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "returns" && activeTab !== "above_ma" && activeTab !== "macro" && activeTab !== "wics_ranking" && activeTab !== "wics_index" && activeTab !== "market_flow" && activeTab !== "foreign_flow" && activeTab !== "stockbee_mm" && activeTab !== "top30" && activeTab !== "trend_up_breadth" && (
+        {activeTab !== "chart" && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "returns" && activeTab !== "above_ma" && activeTab !== "macro" && activeTab !== "wics_ranking" && activeTab !== "wics_index" && activeTab !== "stock_returns" && activeTab !== "market_flow" && activeTab !== "foreign_flow" && activeTab !== "stockbee_mm" && activeTab !== "top30" && activeTab !== "trend_up_breadth" && (
           <header className="h-16 bg-gray-900/50 border-b border-gray-800 flex items-center justify-between px-6 backdrop-blur-md sticky top-0 z-30">
             <div className="flex items-center gap-4">
               <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-widest flex items-center gap-3">
@@ -300,8 +307,8 @@ function TrendPageContent() {
         )}
 
         {/* Scrollable Content - 차트 탭일 때는 내부에서 스크롤을 제어하므로 overflow-hidden 및 패딩 제거 */}
-        <div className={`flex-1 ${activeTab === "chart" || activeTab === "avwap" || activeTab === "avwap_sugeub" || activeTab === "kospi_weather" || activeTab === "wics_ranking" || activeTab === "wics_index" || activeTab === "stockbee_mm" || activeTab === "top30" ? "overflow-hidden pr-[20px] md:pr-0" : "overflow-y-auto p-3 md:p-6 space-y-4 md:space-y-6"} custom-scrollbar`}>
-          {!selectedDate && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "wics_ranking" && activeTab !== "wics_index" && activeTab !== "market_flow" && activeTab !== "above_ma" && activeTab !== "foreign_flow" && activeTab !== "macro" && activeTab !== "stockbee_mm" && activeTab !== "kospi_weather" && activeTab !== "top30" && activeTab !== "trend_up_breadth" ? (
+        <div className={`flex-1 ${activeTab === "chart" || activeTab === "avwap" || activeTab === "avwap_sugeub" || activeTab === "kospi_weather" || activeTab === "wics_ranking" || activeTab === "wics_index" || activeTab === "stock_returns" || activeTab === "stockbee_mm" || activeTab === "top30" ? "overflow-hidden pr-[20px] md:pr-0" : "overflow-y-auto p-3 md:p-6 space-y-4 md:space-y-6"} custom-scrollbar`}>
+          {!selectedDate && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "wics_ranking" && activeTab !== "wics_index" && activeTab !== "stock_returns" && activeTab !== "market_flow" && activeTab !== "above_ma" && activeTab !== "foreign_flow" && activeTab !== "macro" && activeTab !== "stockbee_mm" && activeTab !== "kospi_weather" && activeTab !== "top30" && activeTab !== "trend_up_breadth" ? (
             <div className="flex flex-col items-center justify-center h-full text-gray-400 gap-2 font-medium">
               {datesLoading ? (
                 <div className="animate-pulse">데이터를 로드하고 있습니다...</div>
@@ -661,6 +668,27 @@ function TrendPageContent() {
                   </div>
                   <div className="flex-1 min-h-0">
                     <WicsIndexExplorer />
+                  </div>
+                </div>
+              )}
+              {activeTab === "stock_returns" && (
+                <div className="h-full flex flex-col pr-[20px] md:pr-0">
+                  <div className="px-3 md:px-4 pt-3 md:pt-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 border-b border-gray-800 pb-3">
+                    <div>
+                      <h3 className="text-xl font-extrabold text-white tracking-tight">종목 수익률 Explorer</h3>
+                      <p className="text-gray-400 text-xs mt-0.5">
+                        기간 수익률 상위 종목 오버레이 · 필터(시장/섹터/업종/테마/테마2/시총) · 보이는 구간 왼쪽=100
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => router.push("/trend?tab=wics_index")}
+                      className="text-xs font-bold text-blue-400 hover:text-blue-300 bg-blue-900/20 px-3 py-1.5 rounded-lg border border-blue-900/30 self-start"
+                    >
+                      WICS Index →
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    <StockReturnExplorer />
                   </div>
                 </div>
               )}

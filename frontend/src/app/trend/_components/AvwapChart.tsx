@@ -5904,6 +5904,7 @@ export function AvwapChart() {
               { id: "trendline", label: "추세", title: "추세선 그리기 (2클릭)" },
               { id: "fib", label: "피보", title: "피보나치 되돌림/확장 (2클릭)" },
               { id: "channel", label: "채널", title: "평행 채널 (3클릭)" },
+              { id: "measure", label: "📏측정", title: "상승률/하락률 측정 (2클릭)" },
               { id: "long_pos", label: "매수", title: "매수 포지션 박스 (1클릭: 진입·3×ATR10 손절·3R 익절)" },
               { id: "note", label: "📝메모", title: "접이식 텍스트 메모 추가 (1클릭)" },
             ] as const).map((tool) => (
@@ -7129,7 +7130,13 @@ export function AvwapChart() {
                     ? "메모: 차트 위치를 클릭하세요"
                     : activeDrawingTool === "channel"
                     ? `채널: ${draftDrawingPoints.length + 1}/3 지점을 클릭하세요`
-                    : `${activeDrawingTool === "fib" ? "피보나치" : "추세선"}: ${
+                    : `${
+                        activeDrawingTool === "fib"
+                          ? "피보나치"
+                          : activeDrawingTool === "measure"
+                          ? "상승률/하락률 측정"
+                          : "추세선"
+                      }: ${
                         draftDrawingPoints.length === 0 ? "시작점" : "끝점"
                       }을 클릭하세요`}
                 </span>

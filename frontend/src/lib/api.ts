@@ -1286,7 +1286,7 @@ export interface AvwapChartResponse {
 // 국내 개별주 AVWAP 가격 DB (선택 소스 우선, 없으면 백엔드가 나머지로 fallback)
 export type KrPriceSource = "stock_price" | "marcap";
 
-export type ChartDrawingType = "hline" | "trendline" | "fib" | "channel" | "note" | "long_pos";
+export type ChartDrawingType = "hline" | "trendline" | "fib" | "channel" | "note" | "long_pos" | "measure";
 
 export interface ChartDrawingPoint {
   time: string;

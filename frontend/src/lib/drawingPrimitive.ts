@@ -72,6 +72,37 @@ function distToSegment(px: number, py: number, x1: number, y1: number, x2: numbe
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
+export interface MeasureMetrics {
+  priceDiff: number;
+  pctChange: number;
+  isUp: boolean;
+  bars: number;
+  calendarDays: number;
+}
+
+function parseUtcDateMs(dateStr: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (!m) return null;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+export function computeMeasureMetrics(
+  p1: ChartDrawingPoint,
+  p2: ChartDrawingPoint,
+  sortedDates: string[]
+): MeasureMetrics {
+  const priceDiff = p2.price - p1.price;
+  const pctChange = p1.price !== 0 ? (priceDiff / p1.price) * 100 : 0;
+  const idx1 = resolveDateIndex(p1.time, sortedDates);
+  const idx2 = resolveDateIndex(p2.time, sortedDates);
+  const bars = idx1 >= 0 && idx2 >= 0 ? Math.abs(idx2 - idx1) : 0;
+  const ms1 = parseUtcDateMs(p1.time);
+  const ms2 = parseUtcDateMs(p2.time);
+  const calendarDays =
+    ms1 !== null && ms2 !== null ? Math.round(Math.abs(ms2 - ms1) / 86_400_000) : 0;
+  return { priceDiff, pctChange, isUp: priceDiff >= 0, bars, calendarDays };
+}
+
 export interface DrawingHitResult {
   drawingId: string;
   /** Control-point index (0, 1, 2) if a handle was hit, or null for the drawing body */
@@ -245,6 +276,23 @@ export function hitTestDrawingDetail(
           return { drawingId: d.id, handleIndex: null };
         }
         if (distToSegment(px, py, p1.x, p1.y + dy / 2, endX, endY + dy / 2) <= threshold) {
+          return { drawingId: d.id, handleIndex: null };
+        }
+      }
+    } else if (d.drawing_type === "measure" && d.points.length >= 2) {
+      const p1 = toXY(chart, series, d.points[0], sortedDates);
+      const p2 = toXY(chart, series, d.points[1], sortedDates);
+      if (p1 && p2) {
+        const leftX = Math.min(p1.x, p2.x);
+        const rightX = Math.max(p1.x, p2.x);
+        const topY = Math.min(p1.y, p2.y);
+        const botY = Math.max(p1.y, p2.y);
+        if (
+          px >= leftX - threshold &&
+          px <= rightX + threshold &&
+          py >= topY - threshold &&
+          py <= botY + threshold
+        ) {
           return { drawingId: d.id, handleIndex: null };
         }
       }
@@ -619,6 +667,101 @@ class DrawingPaneRenderer implements IPrimitivePaneRenderer {
 
           ctx.strokeStyle = "#fbbf24";
           this._drawHandles(ctx, geo.handles, isSel || isPreview);
+        } else if (d.drawing_type === "measure" && d.points.length >= 2) {
+          const p1 = toXY(chart, series, d.points[0], sortedDates);
+          const p2 = toXY(chart, series, d.points[1], sortedDates);
+          if (!p1 || !p2) continue;
+
+          const m = computeMeasureMetrics(d.points[0], d.points[1], sortedDates);
+          const strokeColor = m.isUp ? "#ef4444" : "#3b82f6";
+          const fillColor = m.isUp ? "rgba(239, 68, 68, 0.16)" : "rgba(59, 130, 246, 0.16)";
+          const badgeBg = m.isUp ? "rgba(127, 29, 29, 0.92)" : "rgba(30, 58, 138, 0.92)";
+          const subTextColor = m.isUp ? "#fecaca" : "#bfdbfe";
+
+          const leftX = Math.min(p1.x, p2.x);
+          const rightX = Math.max(p1.x, p2.x);
+          const topY = Math.min(p1.y, p2.y);
+          const botY = Math.max(p1.y, p2.y);
+          const boxW = rightX - leftX;
+          const boxH = botY - topY;
+          const midX = (leftX + rightX) / 2;
+          const midY = (topY + botY) / 2;
+
+          ctx.save();
+          ctx.fillStyle = fillColor;
+          ctx.fillRect(leftX, topY, boxW, boxH);
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = isSel ? 2 : 1.5;
+          ctx.setLineDash(isPreview ? [4, 4] : []);
+          ctx.strokeRect(leftX, topY, boxW, boxH);
+
+          // Directional cross-arrows inside the box
+          ctx.setLineDash([]);
+          ctx.lineWidth = 1.25;
+          if (boxW >= 12) {
+            ctx.beginPath();
+            ctx.moveTo(p1.x, midY);
+            ctx.lineTo(p2.x, midY);
+            const hDir = p2.x >= p1.x ? 1 : -1;
+            ctx.moveTo(p2.x - hDir * 5, midY - 3.5);
+            ctx.lineTo(p2.x, midY);
+            ctx.lineTo(p2.x - hDir * 5, midY + 3.5);
+            ctx.stroke();
+          }
+          if (boxH >= 12) {
+            ctx.beginPath();
+            ctx.moveTo(midX, p1.y);
+            ctx.lineTo(midX, p2.y);
+            const vDir = p2.y >= p1.y ? 1 : -1;
+            ctx.moveTo(midX - 3.5, p2.y - vDir * 5);
+            ctx.lineTo(midX, p2.y);
+            ctx.lineTo(midX + 3.5, p2.y - vDir * 5);
+            ctx.stroke();
+          }
+
+          // Floating summary badge
+          const sign = m.priceDiff >= 0 ? "+" : "";
+          const maxFrac = Math.abs(d.points[0].price) >= 10000 ? 0 : 2;
+          const diffStr = m.priceDiff.toLocaleString(undefined, { maximumFractionDigits: maxFrac });
+          const line1 = `${sign}${diffStr} (${sign}${m.pctChange.toFixed(2)}%)`;
+          const line2 = `${m.bars}봉 · ${m.calendarDays}일`;
+
+          ctx.font = "bold 11px monospace";
+          const w1 = ctx.measureText(line1).width;
+          ctx.font = "10px monospace";
+          const w2 = ctx.measureText(line2).width;
+          const padX = 8;
+          const badgeW = Math.max(w1, w2) + padX * 2;
+          const badgeH = 34;
+          const rawBadgeX = midX - badgeW / 2;
+          const rawBadgeY = m.isUp ? topY - badgeH - 6 : botY + 6;
+          const badgeX = Math.max(4, Math.min(mediaSize.width - badgeW - 4, rawBadgeX));
+          const badgeY = Math.max(4, Math.min(mediaSize.height - badgeH - 4, rawBadgeY));
+
+          ctx.fillStyle = badgeBg;
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          if (typeof ctx.roundRect === "function") {
+            ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 5);
+          } else {
+            ctx.rect(badgeX, badgeY, badgeW, badgeH);
+          }
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.font = "bold 11px monospace";
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(line1, badgeX + badgeW / 2, badgeY + 5);
+          ctx.font = "10px monospace";
+          ctx.fillStyle = subTextColor;
+          ctx.fillText(line2, badgeX + badgeW / 2, badgeY + 19);
+          ctx.restore();
+
+          ctx.strokeStyle = strokeColor;
+          this._drawHandles(ctx, [p1, p2], isSel || isPreview);
         }
       }
       ctx.restore();

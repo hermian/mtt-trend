@@ -19,7 +19,7 @@ from app.utils.custom_anchor_utils import (
 
 logger = logging.getLogger(__name__)
 
-VALID_DRAWING_TYPES = {"hline", "trendline", "fib", "channel", "note", "long_pos"}
+VALID_DRAWING_TYPES = {"hline", "trendline", "fib", "channel", "note", "long_pos", "measure"}
 
 
 def _init_drawings_db() -> None:

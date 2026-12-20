@@ -3,6 +3,7 @@ import type { IChartApi, ISeriesApi, SeriesType } from "lightweight-charts";
 import type { ChartDrawingResponse } from "@/lib/api";
 import {
   computeDraggedPoints,
+  computeMeasureMetrics,
   hitTestDrawingDetail,
   resolveDateIndex,
   type DragPointSnapshot,
@@ -176,6 +177,62 @@ describe("drawingPrimitive hit-testing & drag math", () => {
       { time: "2026-01-02", price: 500 },
       { time: "2026-01-05", price: 450 },
       { time: "2026-01-05", price: 700 },
+    ]);
+  });
+
+  it("computes rise/fall percentage metrics, hit-tests, and drags for measure tool", () => {
+    const up = computeMeasureMetrics(
+      { time: "2026-01-02", price: 1000 },
+      { time: "2026-01-06", price: 1250 },
+      DATES
+    );
+    expect(up).toEqual({ priceDiff: 250, pctChange: 25, isUp: true, bars: 4, calendarDays: 4 });
+
+    const down = computeMeasureMetrics(
+      { time: "2026-01-06", price: 1000 },
+      { time: "2026-01-08", price: 800 },
+      DATES
+    );
+    expect(down).toEqual({ priceDiff: -200, pctChange: -20, isUp: false, bars: 2, calendarDays: 2 });
+
+    const zeroBase = computeMeasureMetrics(
+      { time: "2026-01-02", price: 0 },
+      { time: "2026-01-03", price: 100 },
+      DATES
+    );
+    expect(zeroBase.pctChange).toBe(0);
+
+    const { chart, series } = makeMockChartAndSeries(1000);
+    const measure = makeDrawing({
+      id: "m1",
+      drawing_type: "measure",
+      points: [
+        { time: "2026-01-02", price: 200 }, // x=100, y=800
+        { time: "2026-01-05", price: 500 }, // x=400, y=500
+      ],
+    });
+    // Corner handle hit
+    expect(hitTestDrawingDetail(401, 499, [measure], chart, series, DATES)).toEqual({
+      drawingId: "m1",
+      handleIndex: 1,
+    });
+    // Interior box hit
+    expect(hitTestDrawingDetail(250, 650, [measure], chart, series, DATES)).toEqual({
+      drawingId: "m1",
+      handleIndex: null,
+    });
+    // Outside miss
+    expect(hitTestDrawingDetail(600, 650, [measure], chart, series, DATES)).toBeNull();
+
+    // Endpoint drag updates end point without touching start point
+    const coordToPrice = (y: number) => 1000 - y;
+    const orig: DragPointSnapshot[] = [
+      { time: "2026-01-02", price: 200, logicalIndex: 1, y: 800 },
+      { time: "2026-01-05", price: 500, logicalIndex: 4, y: 500 },
+    ];
+    expect(computeDraggedPoints("measure", orig, 1, 4, 500, 7, 400, DATES, coordToPrice)).toEqual([
+      { time: "2026-01-02", price: 200 },
+      { time: "2026-01-08", price: 600 },
     ]);
   });
 });

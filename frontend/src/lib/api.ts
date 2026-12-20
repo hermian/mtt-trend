@@ -298,6 +298,35 @@ export interface WicsRankingsResponse {
   months: WicsMonthRankings[];
 }
 
+export type WeeklyTop20Market = "ALL" | "KOSPI" | "KOSDAQ";
+
+export interface WeeklyTop20Item {
+  rank: number;
+  code: string;
+  name: string;
+  market: string;
+  weekly_return: number;
+  close: number;
+  prev_close: number;
+  trading_value: number;
+  top20_count: number;
+}
+
+export interface WeeklyTop20WeekRankings {
+  year_week: string;
+  week_start_date: string;
+  week_end_date: string;
+  rankings: WeeklyTop20Item[];
+}
+
+export interface WeeklyTop20Response {
+  market: WeeklyTop20Market;
+  start_week: string;
+  end_week: string;
+  limit: number;
+  weeks: WeeklyTop20WeekRankings[];
+}
+
 export interface WicsIndexPoint {
   date: string;
   EW_Index?: number;
@@ -708,6 +737,25 @@ export const api = {
   ): Promise<WicsRankingsResponse> => {
     const { data } = await apiClient.get<WicsRankingsResponse>("/api/charts/wics-rankings/weekly", {
       params: { start_week: startWeek, end_week: endWeek },
+    });
+    return data;
+  },
+
+  // GET /api/charts/weekly-top20/weeks → { weeks: string[] }
+  getWeeklyTop20Weeks: async (): Promise<string[]> => {
+    const { data } = await apiClient.get<{ weeks: string[] }>("/api/charts/weekly-top20/weeks");
+    return data.weeks;
+  },
+
+  // GET /api/charts/weekly-top20?start_week=&end_week=&market=&limit= → WeeklyTop20Response
+  getWeeklyTop20: async (
+    startWeek?: string,
+    endWeek?: string,
+    market: WeeklyTop20Market = "ALL",
+    limit: number = 20
+  ): Promise<WeeklyTop20Response> => {
+    const { data } = await apiClient.get<WeeklyTop20Response>("/api/charts/weekly-top20", {
+      params: { start_week: startWeek, end_week: endWeek, market, limit },
     });
     return data;
   },

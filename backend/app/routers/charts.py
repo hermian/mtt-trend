@@ -43,8 +43,14 @@ from app.schemas import (
     SupplyDemandPeriodSumsResponse,
     SupplyDemandPriceProfileResponse,
     TrendUpBreadthResponse,
+    WeeklyTop20WeeksResponse,
+    WeeklyTop20Response,
 )
 from app.utils.returns_utils import compute_return_comparison
+from app.utils.weekly_top20_utils import (
+    get_available_weekly_top20_weeks,
+    compute_weekly_top20,
+)
 from app.utils.mtime_utils import file_mtime, newest_mtime
 from app.utils.cache_utils import cached_by_mtime
 from app.utils.wics_index_utils import (
@@ -2005,6 +2011,58 @@ def compare_returns_endpoint(
             status_code=500,
             detail=f"수익률 비교 데이터 연산 중 오류가 발생했습니다: {str(e)}",
         )
+
+
+_WEEKLY_TOP20_WEEKS_CACHE: dict = {}
+_WEEKLY_TOP20_WEEKS_CACHE_MAX = 4
+_WEEKLY_TOP20_CACHE: dict = {}
+_WEEKLY_TOP20_CACHE_MAX = 24
+
+
+@router.get("/weekly-top20/weeks", response_model=WeeklyTop20WeeksResponse)
+def get_weekly_top20_weeks():
+    """주간 수익률 TOP 20 조회 가능한 ISO 주차 목록(오름차순)을 반환합니다."""
+    db_path = get_stock_price_db_path()
+    try:
+        return cached_by_mtime(
+            _WEEKLY_TOP20_WEEKS_CACHE,
+            _WEEKLY_TOP20_WEEKS_CACHE_MAX,
+            (str(db_path),),
+            file_mtime(db_path),
+            lambda: WeeklyTop20WeeksResponse(weeks=get_available_weekly_top20_weeks(db_path)),
+        )
+    except PriceDbLockedError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+@router.get("/weekly-top20", response_model=WeeklyTop20Response)
+def get_weekly_top20(
+    start_week: Optional[str] = Query(None, description="시작 주차 (YYYY-Www, 미지정 시 최근 52주)"),
+    end_week: Optional[str] = Query(None, description="종료 주차 (YYYY-Www, 미지정 시 최신 주차)"),
+    market: str = Query("ALL", description="시장 필터: ALL|KOSPI|KOSDAQ"),
+    limit: int = Query(20, ge=1, le=50, description="주차별 상위 종목 수 (기본 20)"),
+):
+    """주간 수익률 TOP N 개별 종목 랭킹과 선택 기간 내 TOP N 진입 횟수를 반환합니다."""
+    db_path = get_stock_price_db_path()
+    market_u = (market or "ALL").upper()
+    if market_u not in ("ALL", "KOSPI", "KOSDAQ"):
+        raise HTTPException(status_code=422, detail="market must be one of ['ALL', 'KOSPI', 'KOSDAQ']")
+    try:
+        return cached_by_mtime(
+            _WEEKLY_TOP20_CACHE,
+            _WEEKLY_TOP20_CACHE_MAX,
+            (str(db_path), start_week, end_week, market_u, limit),
+            file_mtime(db_path),
+            lambda: compute_weekly_top20(
+                start_week=start_week,
+                end_week=end_week,
+                market=market_u,
+                limit=limit,
+                db_path=db_path,
+            ),
+        )
+    except PriceDbLockedError as e:
+        raise HTTPException(status_code=503, detail=str(e))
 
 
 

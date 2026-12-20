@@ -896,4 +896,37 @@ class DailyFocusStatusResponse(BaseModel):
     atr14: Optional[float] = None
 
 
+# --- Weekly Stock Return Top 20 ---
+class WeeklyTop20WeeksResponse(BaseModel):
+    weeks: List[str]
+
+
+class WeeklyTop20Item(BaseModel):
+    rank: int
+    code: str
+    name: str
+    market: str
+    weekly_return: float
+    close: int
+    prev_close: int
+    trading_value: float
+    top20_count: int
+
+
+class WeeklyTop20WeekRankings(BaseModel):
+    year_week: str
+    week_start_date: str
+    week_end_date: str
+    rankings: List[WeeklyTop20Item]
+
+
+class WeeklyTop20Response(BaseModel):
+    market: str
+    start_week: str
+    end_week: str
+    limit: int
+    weeks: List[WeeklyTop20WeekRankings]
+
+
+
 

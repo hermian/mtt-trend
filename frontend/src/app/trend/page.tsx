@@ -94,6 +94,11 @@ const WicsRankingPanel = dynamic(
   { ssr: false, loading: () => <TabLoading label="WICS 랭킹" /> }
 );
 
+const WeeklyTop20Panel = dynamic(
+  () => import("./_components/WeeklyTop20Panel").then((m) => m.WeeklyTop20Panel),
+  { ssr: false, loading: () => <TabLoading label="주간 TOP 20" /> }
+);
+
 const WicsIndexExplorer = dynamic(
   () => import("./_components/WicsIndexExplorer").then((m) => m.WicsIndexExplorer),
   { ssr: false, loading: () => <TabLoading label="WICS 인덱스 탐색기" /> }
@@ -187,6 +192,8 @@ function TrendPageContent() {
       ? "valuation"
       : rawTab === "wics_ranking"
       ? "wics_ranking"
+      : rawTab === "weekly_top20"
+      ? "weekly_top20"
       : rawTab === "wics_index"
       ? "wics_index"
       : rawTab === "stock_returns"
@@ -249,7 +256,7 @@ function TrendPageContent() {
       {/* --- Main Content Area --- */}
       <main className="flex-1 flex flex-col overflow-hidden">
         {/* Header Bar - 차트 및 독립 탭일 때는 숨김 처리하여 공간 확보 */}
-        {activeTab !== "chart" && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "returns" && activeTab !== "above_ma" && activeTab !== "macro" && activeTab !== "wics_ranking" && activeTab !== "wics_index" && activeTab !== "stock_returns" && activeTab !== "market_flow" && activeTab !== "foreign_flow" && activeTab !== "stockbee_mm" && activeTab !== "top30" && activeTab !== "trend_up_breadth" && (
+        {activeTab !== "chart" && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "returns" && activeTab !== "above_ma" && activeTab !== "macro" && activeTab !== "wics_ranking" && activeTab !== "weekly_top20" && activeTab !== "wics_index" && activeTab !== "stock_returns" && activeTab !== "market_flow" && activeTab !== "foreign_flow" && activeTab !== "stockbee_mm" && activeTab !== "top30" && activeTab !== "trend_up_breadth" && (
           <header className="h-16 bg-gray-900/50 border-b border-gray-800 flex items-center justify-between px-6 backdrop-blur-md sticky top-0 z-30">
             <div className="flex items-center gap-4">
               <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-widest flex items-center gap-3">
@@ -307,8 +314,8 @@ function TrendPageContent() {
         )}
 
         {/* Scrollable Content - 차트 탭일 때는 내부에서 스크롤을 제어하므로 overflow-hidden 및 패딩 제거 */}
-        <div className={`flex-1 ${activeTab === "chart" || activeTab === "avwap" || activeTab === "avwap_sugeub" || activeTab === "kospi_weather" || activeTab === "wics_ranking" || activeTab === "wics_index" || activeTab === "stock_returns" || activeTab === "stockbee_mm" || activeTab === "top30" ? "overflow-hidden pr-[20px] md:pr-0" : "overflow-y-auto p-3 md:p-6 space-y-4 md:space-y-6"} custom-scrollbar`}>
-          {!selectedDate && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "wics_ranking" && activeTab !== "wics_index" && activeTab !== "stock_returns" && activeTab !== "market_flow" && activeTab !== "above_ma" && activeTab !== "foreign_flow" && activeTab !== "macro" && activeTab !== "stockbee_mm" && activeTab !== "kospi_weather" && activeTab !== "top30" && activeTab !== "trend_up_breadth" ? (
+        <div className={`flex-1 ${activeTab === "chart" || activeTab === "avwap" || activeTab === "avwap_sugeub" || activeTab === "kospi_weather" || activeTab === "wics_ranking" || activeTab === "weekly_top20" || activeTab === "wics_index" || activeTab === "stock_returns" || activeTab === "stockbee_mm" || activeTab === "top30" ? "overflow-hidden pr-[20px] md:pr-0" : "overflow-y-auto p-3 md:p-6 space-y-4 md:space-y-6"} custom-scrollbar`}>
+          {!selectedDate && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "wics_ranking" && activeTab !== "weekly_top20" && activeTab !== "wics_index" && activeTab !== "stock_returns" && activeTab !== "market_flow" && activeTab !== "above_ma" && activeTab !== "foreign_flow" && activeTab !== "macro" && activeTab !== "stockbee_mm" && activeTab !== "kospi_weather" && activeTab !== "top30" && activeTab !== "trend_up_breadth" ? (
             <div className="flex flex-col items-center justify-center h-full text-gray-400 gap-2 font-medium">
               {datesLoading ? (
                 <div className="animate-pulse">데이터를 로드하고 있습니다...</div>
@@ -648,6 +655,24 @@ function TrendPageContent() {
                   </div>
                   
                   <WicsRankingPanel />
+                </div>
+              )}
+              {activeTab === "weekly_top20" && (
+                <div className="w-full h-full flex flex-col px-3 md:px-6 pr-[20px] md:pr-6 py-4 gap-4">
+                  <div className="flex flex-col lg:flex-row lg:justify-between lg:items-end border-b border-gray-800 pb-4 gap-3">
+                    <div>
+                      <h3 className="text-2xl font-extrabold text-white tracking-tight">주간 수익률 TOP 20</h3>
+                      <p className="text-gray-400 text-sm mt-1">주간 등락률 상위 20위 종목 추이 및 선택 기간(기본 3개월) 내 TOP 20 진입 횟수</p>
+                    </div>
+                    <button
+                      onClick={() => router.push("/trend")}
+                      className="text-xs font-bold text-blue-400 hover:text-blue-300 bg-blue-900/20 px-4 py-2 rounded-lg border border-blue-900/30 transition-all self-start lg:self-end shrink-0"
+                    >
+                      ← 대시보드 요약보기
+                    </button>
+                  </div>
+
+                  <WeeklyTop20Panel />
                 </div>
               )}
               {activeTab === "wics_index" && (

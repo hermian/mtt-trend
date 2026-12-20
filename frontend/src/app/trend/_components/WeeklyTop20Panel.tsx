@@ -56,6 +56,7 @@ export const WeeklyTop20Panel: React.FC = () => {
   const [startWeek, setStartWeek] = useState<string>("");
   const [endWeek, setEndWeek] = useState<string>("");
   const [market, setMarket] = useState<WeeklyTop20Market>("ALL");
+  const [indexOnly, setIndexOnly] = useState<boolean>(true);
   const [selectedStock, setSelectedStock] = useState<SelectedStockState | null>(null);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
   const [baseColumnWidth, setBaseColumnWidth] = useState<number>(155);
@@ -82,7 +83,8 @@ export const WeeklyTop20Panel: React.FC = () => {
     startWeek || undefined,
     endWeek || undefined,
     market,
-    RANK_LIMIT
+    RANK_LIMIT,
+    indexOnly
   );
 
   const selectableStartWeeks = useMemo(() => {
@@ -386,23 +388,39 @@ export const WeeklyTop20Panel: React.FC = () => {
             </div>
           </div>
 
-          {/* Market Filter Toggle */}
-          <div className="flex items-center bg-black/30 p-1 rounded-lg border border-gray-800 self-start lg:self-auto shrink-0">
-            {MARKET_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setMarket(opt.value)}
-                className={clsx(
-                  "px-3 py-1.5 text-xs font-bold rounded-md transition-all",
-                  market === opt.value
-                    ? "bg-gray-700 text-white shadow-sm"
-                    : "text-gray-500 hover:text-gray-300"
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
+          {/* Index & Market Filter Controls */}
+          <div className="flex items-center gap-2 self-start lg:self-auto shrink-0">
+            <button
+              type="button"
+              aria-pressed={indexOnly}
+              onClick={() => setIndexOnly((prev) => !prev)}
+              title="KOSPI 200 + KOSDAQ 150 대표지수 편입 종목만 집계"
+              className={clsx(
+                "px-3 py-1.5 text-xs font-bold rounded-lg border transition-all",
+                indexOnly
+                  ? "bg-blue-600/90 border-blue-500 text-white shadow-sm"
+                  : "bg-black/30 border-gray-800 text-gray-500 hover:text-gray-300"
+              )}
+            >
+              K200·KQ150
+            </button>
+            <div className="flex items-center bg-black/30 p-1 rounded-lg border border-gray-800">
+              {MARKET_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setMarket(opt.value)}
+                  className={clsx(
+                    "px-3 py-1.5 text-xs font-bold rounded-md transition-all",
+                    market === opt.value
+                      ? "bg-gray-700 text-white shadow-sm"
+                      : "text-gray-500 hover:text-gray-300"
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 

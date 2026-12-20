@@ -27,6 +27,18 @@ from app.utils.stock_heatmap_utils import (
 
 VALID_MARKETS = ("ALL", "KOSPI", "KOSDAQ")
 DEFAULT_WEEKS = 13
+INDEX_PDF_FILES = {
+    "KOSPI": ("kospi200_pdf.parquet",),
+    "KOSDAQ": ("kosdaq150_pdf.parquet",),
+    "ALL": ("kospi200_pdf.parquet", "kosdaq150_pdf.parquet"),
+}
+
+
+def get_index_pdf_paths(db_path: Path, market: str = "ALL") -> List[Path]:
+    """시장 구분에 맞는 대표지수 구성종목 parquet 파일 경로 목록(존재하는 파일만)을 반환한다."""
+    market_u = (market or "ALL").upper()
+    names = INDEX_PDF_FILES.get(market_u, INDEX_PDF_FILES["ALL"])
+    return [db_path.parent / name for name in names if (db_path.parent / name).exists()]
 
 
 def _iso_week_bounds(year_week: str) -> Optional[Tuple[date, date]]:
@@ -81,9 +93,10 @@ def compute_weekly_top20(
     end_week: Optional[str] = None,
     market: str = "ALL",
     limit: int = 20,
+    index_only: bool = True,
     db_path: Optional[Path] = None,
 ) -> WeeklyTop20Response:
-    """지정 주차 범위(기본 최근 52주)의 주간 수익률 상위 N 종목 및 기간 내 진입 횟수를 계산한다."""
+    """지정 주차 범위(기본 최근 13주)의 주간 수익률 상위 N 종목 및 기간 내 진입 횟수를 계산한다."""
     market_u = (market or "ALL").upper()
     if market_u not in VALID_MARKETS:
         market_u = "ALL"
@@ -96,6 +109,7 @@ def compute_weekly_top20(
             start_week=start_week or "",
             end_week=end_week or "",
             limit=limit_n,
+            index_only=index_only,
             weeks=[],
         )
 
@@ -106,6 +120,7 @@ def compute_weekly_top20(
             start_week="",
             end_week="",
             limit=limit_n,
+            index_only=index_only,
             weeks=[],
         )
 
@@ -124,6 +139,7 @@ def compute_weekly_top20(
             start_week=eff_start,
             end_week=eff_end,
             limit=limit_n,
+            index_only=index_only,
             weeks=[],
         )
 
@@ -136,9 +152,46 @@ def compute_weekly_top20(
         if market_u == "ALL"
         else "시장구분 = ?"
     )
+    index_files = [str(p) for p in get_index_pdf_paths(path, market_u)] if index_only else []
+    use_index_filter = bool(index_files)
+
     params: list = [fetch_start_date, fetch_end_date]
     if market_u != "ALL":
         params.append(market_u)
+
+    if use_index_filter:
+        params.extend([index_files, fetch_start_date, fetch_end_date, eff_start, eff_end])
+        index_cte_sql = """
+        idx_raw AS (
+            SELECT CAST(기준일 AS DATE) AS dt, LPAD(CAST(종목코드 AS VARCHAR), 6, '0') AS code
+            FROM read_parquet(?)
+            WHERE CAST(기준일 AS DATE) BETWEEN ? AND ?
+        ),
+        idx_dates AS (
+            SELECT DISTINCT dt FROM idx_raw
+        ),
+        week_ref_dt AS (
+            SELECT w.yw, MAX(d.dt) AS ref_dt
+            FROM (
+                SELECT yw, MAX(week_end_dt) AS w_end
+                FROM with_prev
+                WHERE yw >= ? AND yw <= ?
+                GROUP BY 1
+            ) w
+            JOIN idx_dates d ON d.dt <= w.w_end
+            GROUP BY 1
+        ),
+        idx_members AS (
+            SELECT DISTINCT wr.yw, r.code
+            FROM week_ref_dt wr
+            JOIN idx_raw r ON r.dt = wr.ref_dt
+        ),
+        """
+        index_join_sql = "JOIN idx_members im ON wp.yw = im.yw AND wp.code = im.code"
+    else:
+        index_cte_sql = ""
+        index_join_sql = ""
+
     params.extend([eff_start, eff_end, limit_n])
 
     query = f"""
@@ -149,8 +202,8 @@ def compute_weekly_top20(
                 arg_max(종목명, 날짜) AS name,
                 arg_max(시장구분, 날짜) AS market,
                 arg_max(종가, 날짜) AS close,
-                MIN(날짜)::VARCHAR AS week_start_date,
-                MAX(날짜)::VARCHAR AS week_end_date,
+                MIN(날짜) AS week_start_dt,
+                MAX(날짜) AS week_end_dt,
                 SUM(CAST(종가 AS DOUBLE) * CAST(거래량 AS DOUBLE)) AS trading_value
             FROM stock_price
             WHERE 날짜 BETWEEN ? AND ?
@@ -160,22 +213,26 @@ def compute_weekly_top20(
         ),
         with_prev AS (
             SELECT
-                yw, code, name, market, close, week_start_date, week_end_date, trading_value,
+                yw, code, name, market, close, week_start_dt, week_end_dt, trading_value,
                 LAG(close) OVER (PARTITION BY code ORDER BY yw) AS prev_close
             FROM weekly_close
         ),
+        {index_cte_sql}
         ranked AS (
             SELECT
-                yw, code, name, market, close, prev_close,
-                week_start_date, week_end_date, trading_value,
-                ROUND((close - prev_close) * 100.0 / prev_close, 2) AS weekly_return,
+                wp.yw, wp.code, wp.name, wp.market, wp.close, wp.prev_close,
+                wp.week_start_dt::VARCHAR AS week_start_date,
+                wp.week_end_dt::VARCHAR AS week_end_date,
+                wp.trading_value,
+                ROUND((wp.close - wp.prev_close) * 100.0 / wp.prev_close, 2) AS weekly_return,
                 ROW_NUMBER() OVER (
-                    PARTITION BY yw
-                    ORDER BY (close - prev_close) * 1.0 / prev_close DESC, trading_value DESC, code ASC
+                    PARTITION BY wp.yw
+                    ORDER BY (wp.close - wp.prev_close) * 1.0 / wp.prev_close DESC, wp.trading_value DESC, wp.code ASC
                 ) AS rk
-            FROM with_prev
-            WHERE prev_close IS NOT NULL AND prev_close > 0
-              AND yw >= ? AND yw <= ?
+            FROM with_prev wp
+            {index_join_sql}
+            WHERE wp.prev_close IS NOT NULL AND wp.prev_close > 0
+              AND wp.yw >= ? AND wp.yw <= ?
         )
         SELECT
             yw, rk, code, name, market, weekly_return, close, prev_close,
@@ -241,5 +298,6 @@ def compute_weekly_top20(
         start_week=eff_start,
         end_week=eff_end,
         limit=limit_n,
+        index_only=index_only,
         weeks=weeks_out,
     )

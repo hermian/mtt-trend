@@ -12,11 +12,12 @@ export const useWeeklyTop20 = (
   startWeek?: string,
   endWeek?: string,
   market: WeeklyTop20Market = "ALL",
-  limit: number = 20
+  limit: number = 20,
+  indexOnly: boolean = true
 ) => {
   return useQuery({
-    queryKey: ["weeklyTop20", startWeek, endWeek, market, limit],
-    queryFn: () => api.getWeeklyTop20(startWeek, endWeek, market, limit),
+    queryKey: ["weeklyTop20", startWeek, endWeek, market, limit, indexOnly],
+    queryFn: () => api.getWeeklyTop20(startWeek, endWeek, market, limit, indexOnly),
     enabled: !!startWeek && !!endWeek,
   });
 };

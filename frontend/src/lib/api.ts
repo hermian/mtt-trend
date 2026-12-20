@@ -324,6 +324,7 @@ export interface WeeklyTop20Response {
   start_week: string;
   end_week: string;
   limit: number;
+  index_only: boolean;
   weeks: WeeklyTop20WeekRankings[];
 }
 
@@ -747,15 +748,16 @@ export const api = {
     return data.weeks;
   },
 
-  // GET /api/charts/weekly-top20?start_week=&end_week=&market=&limit= → WeeklyTop20Response
+  // GET /api/charts/weekly-top20?start_week=&end_week=&market=&limit=&index_only= → WeeklyTop20Response
   getWeeklyTop20: async (
     startWeek?: string,
     endWeek?: string,
     market: WeeklyTop20Market = "ALL",
-    limit: number = 20
+    limit: number = 20,
+    indexOnly: boolean = true
   ): Promise<WeeklyTop20Response> => {
     const { data } = await apiClient.get<WeeklyTop20Response>("/api/charts/weekly-top20", {
-      params: { start_week: startWeek, end_week: endWeek, market, limit },
+      params: { start_week: startWeek, end_week: endWeek, market, limit, index_only: indexOnly },
     });
     return data;
   },

@@ -925,6 +925,7 @@ class WeeklyTop20Response(BaseModel):
     start_week: str
     end_week: str
     limit: int
+    index_only: bool = True
     weeks: List[WeeklyTop20WeekRankings]
 
 

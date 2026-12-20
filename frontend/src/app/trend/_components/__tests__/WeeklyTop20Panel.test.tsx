@@ -33,6 +33,7 @@ describe("WeeklyTop20Panel", () => {
         start_week: mockWeeks[47],
         end_week: mockWeeks[59],
         limit: 20,
+        index_only: true,
         weeks: [
           {
             year_week: mockWeeks[58],
@@ -78,8 +79,15 @@ describe("WeeklyTop20Panel", () => {
 
     render(<WeeklyTop20Panel />);
 
-    // Default 13 weeks: index 60 - 13 = 47 .. 59
-    expect(useTop20Spy).toHaveBeenCalledWith(mockWeeks[47], mockWeeks[59], "ALL", 20);
+    // Default 13 weeks + indexOnly=true: index 60 - 13 = 47 .. 59
+    expect(useTop20Spy).toHaveBeenCalledWith(mockWeeks[47], mockWeeks[59], "ALL", 20, true);
+
+    // K200·KQ150 filter toggle defaults ON and toggles OFF on click
+    const indexBtn = screen.getByRole("button", { name: "K200·KQ150" });
+    expect(indexBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(indexBtn);
+    expect(indexBtn).toHaveAttribute("aria-pressed", "false");
+    expect(useTop20Spy).toHaveBeenLastCalledWith(mockWeeks[47], mockWeeks[59], "ALL", 20, false);
 
     // Week header links to Streamlit home
     const weekLink = screen.getByRole("link", { name: mockWeeks[59] });

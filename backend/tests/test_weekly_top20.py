@@ -105,3 +105,56 @@ def test_weekly_top20_api_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     # 잘못된 market 파라미터 -> 422
     r_bad = client.get("/api/charts/weekly-top20?market=KONEX")
     assert r_bad.status_code == 422
+
+
+def test_weekly_top20_index_only_filter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    db_path = tmp_path / "stock_price.duckdb"
+    _create_sample_duckdb(db_path)
+
+    # 000001(KOSPI)만 K200 편입, 000002(KOSDAQ)는 KQ150 미편입인 parquet 생성
+    con = duckdb.connect()
+    con.execute(
+        f"""
+        COPY (
+            SELECT TIMESTAMP '2026-01-09 00:00:00' AS 기준일, '000001' AS 종목코드
+            UNION ALL
+            SELECT TIMESTAMP '2026-01-16 00:00:00' AS 기준일, '000001' AS 종목코드
+        ) TO '{tmp_path / "kospi200_pdf.parquet"}' (FORMAT PARQUET)
+        """
+    )
+    con.execute(
+        f"""
+        COPY (
+            SELECT TIMESTAMP '2026-01-09 00:00:00' AS 기준일, '999999' AS 종목코드
+            UNION ALL
+            SELECT TIMESTAMP '2026-01-16 00:00:00' AS 기준일, '999999' AS 종목코드
+        ) TO '{tmp_path / "kosdaq150_pdf.parquet"}' (FORMAT PARQUET)
+        """
+    )
+    con.close()
+
+    # 기본값(index_only=True): 000001만 포함, 000002 제외
+    res_on = compute_weekly_top20(limit=20, db_path=db_path)
+    assert res_on.index_only is True
+    assert [r.code for r in res_on.weeks[0].rankings] == ["000001"]
+    assert [r.code for r in res_on.weeks[1].rankings] == ["000001"]
+
+    # index_only=False: 000001, 000002 모두 포함
+    res_off = compute_weekly_top20(limit=20, index_only=False, db_path=db_path)
+    assert res_off.index_only is False
+    assert [r.code for r in res_off.weeks[0].rankings] == ["000001", "000002"]
+
+    # API 기본값 ON vs index_only=false 검증
+    monkeypatch.setattr(charts_router, "get_stock_price_db_path", lambda: db_path)
+    charts_router._WEEKLY_TOP20_CACHE.clear()
+    client = TestClient(app)
+
+    r_default = client.get("/api/charts/weekly-top20?market=ALL&limit=20")
+    assert r_default.status_code == 200
+    assert r_default.json()["index_only"] is True
+    assert [r["code"] for r in r_default.json()["weeks"][0]["rankings"]] == ["000001"]
+
+    r_off = client.get("/api/charts/weekly-top20?market=ALL&limit=20&index_only=false")
+    assert r_off.status_code == 200
+    assert r_off.json()["index_only"] is False
+    assert [r["code"] for r in r_off.json()["weeks"][0]["rankings"]] == ["000001", "000002"]

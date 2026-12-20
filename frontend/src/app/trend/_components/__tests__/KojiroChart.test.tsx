@@ -129,4 +129,55 @@ describe("Kojiro mode toggle in AvwapChart", () => {
     fireEvent.click(amountBtn);
     expect(container.querySelector('[data-chart-id="kojiro-amount"]')).toBeInTheDocument();
   });
+
+  it("supports drawing tools (hline, trendline, fib, channel, long_pos, note) and renders note overlays in Kojiro mode", () => {
+    vi.spyOn(useAvwapChartModule, "useAvwapDrawings").mockReturnValue({
+      data: [
+        {
+          id: "note-1",
+          market_or_symbol: "kospi",
+          drawing_type: "note",
+          points: [{ time: "2026-01-05", price: 105 }],
+          text: "고지로 메모 테스트",
+          collapsed: false,
+          color: "#38bdf8",
+          line_width: 2,
+          extend_right: false,
+          interval_mask: "ALL",
+        },
+      ],
+    } as any);
+
+    const qc = new QueryClient();
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <AvwapChart />
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "고지로" }));
+    expect(screen.getByTestId("kojiro-chart")).toBeInTheDocument();
+
+    // Saved note overlay renders inside Kojiro chart
+    expect(screen.getByText("고지로 메모 테스트")).toBeInTheDocument();
+
+    const mainCanvas = container.querySelector('[data-chart-id="kojiro-main"]');
+    expect(mainCanvas).not.toHaveClass("cursor-crosshair");
+
+    // Verify all 6 drawing tools activate guide badge & crosshair cursor in Kojiro mode
+    const cases: Array<[string, RegExp]> = [
+      ["수평", /수평선: 차트 위치를 클릭하세요/],
+      ["추세", /추세선: 시작점을 클릭하세요/],
+      ["피보", /피보나치: 시작점을 클릭하세요/],
+      ["채널", /채널: 1\/3 지점을 클릭하세요/],
+      ["매수", /매수 포지션: 진입 가격 위치를 클릭하세요/],
+      ["📝메모", /메모: 차트 위치를 클릭하세요/],
+    ];
+
+    for (const [btnName, guideRe] of cases) {
+      fireEvent.click(screen.getByRole("button", { name: btnName }));
+      expect(screen.getByText(guideRe)).toBeInTheDocument();
+      expect(mainCanvas).toHaveClass("cursor-crosshair");
+    }
+  });
 });

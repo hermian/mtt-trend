@@ -1508,6 +1508,54 @@ export function AvwapChart() {
     [currentTarget, editingNoteId, queryClient]
   );
 
+  const handleCreateDrawingFromChart = useCallback(
+    (tool: ChartDrawingType, points: ChartDrawingPoint[]) => {
+      const targetKey = currentTargetRef.current;
+      const color = drawingColorRef.current;
+      api
+        .addAvwapDrawing({
+          market_or_symbol: targetKey,
+          drawing_type: tool,
+          points,
+          text: tool === "note" ? "" : undefined,
+          collapsed: false,
+          color,
+          line_width: 2,
+          extend_right: false,
+          interval_mask: "ALL",
+        })
+        .then(async (created) => {
+          await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", targetKey] });
+          if (tool === "note") {
+            setEditingNoteId(created.id);
+          } else {
+            setSelectedDrawingId(created.id);
+          }
+        })
+        .catch((err) => console.error("Failed to save drawing:", err));
+    },
+    [queryClient]
+  );
+
+  const handleUpdateDrawingPointsFromChart = useCallback(
+    (drawingId: string, points: ChartDrawingPoint[]) => {
+      const targetKey = currentTargetRef.current;
+      const updatedList = drawingsRef.current.map((d) =>
+        d.id === drawingId ? { ...d, points } : d
+      );
+      drawingsRef.current = updatedList;
+      queryClient.setQueryData<ChartDrawingResponse[]>(["avwapDrawings", targetKey], updatedList);
+      api
+        .updateAvwapDrawing(drawingId, { points })
+        .then(() => queryClient.invalidateQueries({ queryKey: ["avwapDrawings", targetKey] }))
+        .catch((err) => {
+          console.error("Failed to update drawing:", err);
+          queryClient.invalidateQueries({ queryKey: ["avwapDrawings", targetKey] });
+        });
+    },
+    [queryClient]
+  );
+
   const handleToggleSelectedExtendRight = useCallback(async () => {
     const sel = drawingsRef.current.find((d) => d.id === selectedDrawingIdRef.current);
     if (!sel) return;
@@ -6934,6 +6982,23 @@ export function AvwapChart() {
               amountUnit={chartData?.amount_unit}
               isEokUnit={isEokUnit}
               isMobile={isMobile}
+              drawings={savedDrawings}
+              activeDrawingTool={activeDrawingTool}
+              drawingColor={drawingColor}
+              selectedDrawingId={selectedDrawingId}
+              draftDrawingPoints={draftDrawingPoints}
+              editingNoteId={editingNoteId}
+              latestAtr10={latestAtr10 ?? latestAtrMInfo?.atr14 ?? null}
+              currentTarget={currentTarget}
+              onSetActiveDrawingTool={setActiveDrawingTool}
+              onSetDraftDrawingPoints={setDraftDrawingPoints}
+              onSelectDrawing={setSelectedDrawingId}
+              onCreateDrawing={handleCreateDrawingFromChart}
+              onUpdateDrawingPoints={handleUpdateDrawingPointsFromChart}
+              onSetEditingNoteId={setEditingNoteId}
+              onToggleNoteCollapse={handleToggleNoteCollapse}
+              onSaveNoteText={handleSaveNoteText}
+              onDeleteDrawing={handleDeleteDrawing}
             />
           </div>
         ) : (

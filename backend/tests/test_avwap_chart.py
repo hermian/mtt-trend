@@ -494,6 +494,55 @@ def test_dd_and_ftd_unit_logic():
     assert is_ftd.iloc[7] == True
     assert ftd_stat.iloc[7] == "confirmed"
 
+    # 1) Day 8+ (e.g. Day 10) FTD recognition
+    df_late = pd.DataFrame({
+        "Open": [100.0] * 25,
+        "High": [102.0] * 25,
+        "Low": [98.0] * 25,
+        "Close": [99.0] * 25,
+        "Volume": [1000.0] * 25,
+    }, index=pd.date_range("2024-02-01", periods=25, freq="B"))
+    df_late.iloc[2, df_late.columns.get_loc("Close")] = 89.0
+    df_late.iloc[3, df_late.columns.get_loc("Low")] = 88.0
+    df_late.iloc[3, df_late.columns.get_loc("Close")] = 92.0  # Day 1
+    # Rally Day 10 is index 12 (3 + 9)
+    df_late.iloc[12, df_late.columns.get_loc("Low")] = 99.5
+    df_late.iloc[12, df_late.columns.get_loc("Volume")] = 1600.0
+    df_late.iloc[12, df_late.columns.get_loc("Close")] = df_late.iloc[11]["Close"] * 1.02
+    df_late.iloc[13:, df_late.columns.get_loc("Close")] = 101.0
+    df_late.iloc[13:, df_late.columns.get_loc("Low")] = 100.0
+    is_ftd_late, ftd_stat_late = _calculate_ftd(df_late)
+    assert is_ftd_late.iloc[12] == True
+    assert ftd_stat_late.iloc[12] == "confirmed"
+
+    # 2) FTD failure when Close breaks FTD day's low after 10 trading days (within 20d window)
+    df_fail = df_late.copy()
+    df_fail.iloc[22, df_fail.columns.get_loc("Close")] = 98.0  # < ftd_low (99.5), > day1_low (88.0)
+    is_ftd_fail, ftd_stat_fail = _calculate_ftd(df_fail)
+    assert is_ftd_fail.iloc[12] == True
+    assert ftd_stat_fail.iloc[12] == "failed"
+
+    # 3) No false Day 1 / FTD during steady uptrend with minor 1-day lower-low pullback
+    up_close = [100.0 + i * 1.0 for i in range(25)]
+    up_low = [c - 1.0 for c in up_close]
+    up_high = [c + 1.0 for c in up_close]
+    up_vol = [1000.0] * 25
+    # Index 12: slight dip below prev low (still far above 10d low), closes higher
+    up_low[12] = up_low[11] - 0.2
+    up_close[12] = up_close[11] + 0.5
+    # Index 16 (4 days later): big volume + 2% gain
+    up_vol[16] = 2000.0
+    up_close[16] = up_close[15] * 1.025
+    df_up = pd.DataFrame({
+        "Open": up_close,
+        "High": up_high,
+        "Low": up_low,
+        "Close": up_close,
+        "Volume": up_vol,
+    }, index=pd.date_range("2024-03-01", periods=25, freq="B"))
+    is_ftd_up, _ = _calculate_ftd(df_up)
+    assert is_ftd_up.iloc[16] == False
+
 
 def test_indices_dd_and_ftd_api():
     indices = ["kospi", "kosdaq", "sp500", "nasdaq100", "dow", "sox"]

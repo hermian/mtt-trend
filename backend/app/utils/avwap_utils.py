@@ -490,12 +490,12 @@ def _calculate_distribution_days(df: pd.DataFrame) -> Tuple[pd.Series, pd.Series
 
 def _calculate_ftd(df: pd.DataFrame) -> Tuple[pd.Series, pd.Series]:
     """
-    윌리엄 오닐 팔로스루 데이 (Follow-Through Day, FTD) 판정
-    - 조건 1: 시장이 신저가를 갱신하거나 최근 저점 영역에서 첫 반등하는 날을 'Attempted Rally Day 1'로 설정
-             (최근 10거래일 최저가를 기록하거나 전일 저점을 하향/저점 영역 도달 후 양봉/상승 마감: Close > Close_prev)
-    - 조건 2: Day 1 이후 4거래일~7거래일 사이에 거래량이 전일 대비 증가하며 1.5% 이상 강하게 상승하는 날을 'FTD'로 지정
-    - 조건 3 (실패 판단): FTD 신호 발생 후 5거래일 이내에 지수가 Day 1의 저점을 이탈(Low < Day 1 Low)하면
-                         FTD 신호를 실패(failed) 처리, 지켜내면 확인(confirmed) 유지.
+    윌리엄 오닐 / IBD 팔로스루 데이 (Follow-Through Day, FTD) 판정
+    - 조건 1 (Day 1): 최근 10거래일 최저가 도달(당일 또는 전일) 후 전일 대비 상승 마감(Close > Close_prev)
+    - 조건 2 (FTD): Day 1 저점(장중)을 이탈하지 않은 상태에서 Day 4~15 사이에
+                    거래량이 전일 대비 증가(Volume > Prev Volume)하며 1.5% 이상 상승 마감
+    - 조건 3 (실패 판단): FTD 발생 후 20거래일 이내에 종가가 FTD 당일 저점을 이탈(Close < FTD Low)하거나
+                         장중 저가가 Day 1 저점을 이탈(Low < Day 1 Low)하면 실패(failed) 처리.
     """
     n = len(df)
     is_ftd_series = pd.Series(False, index=df.index)
@@ -505,7 +505,6 @@ def _calculate_ftd(df: pd.DataFrame) -> Tuple[pd.Series, pd.Series]:
         return is_ftd_series, ftd_status_series
 
     c = df["Close"].to_numpy(dtype=float)
-    h = df["High"].to_numpy(dtype=float)
     l = df["Low"].to_numpy(dtype=float)
     v = df["Volume"].to_numpy(dtype=float)
 
@@ -513,57 +512,62 @@ def _calculate_ftd(df: pd.DataFrame) -> Tuple[pd.Series, pd.Series]:
     day1_low = 0.0
     in_rally = False
     ftd_idx = -1
+    ftd_low = 0.0
 
     for i in range(1, n):
         lookback_window = min(i, 10)
         lookback_min_low = np.min(l[i - lookback_window:i])
+        is_at_low = (l[i] <= lookback_min_low) or (l[i - 1] <= lookback_min_low)
 
         # 랠리 진행 중이 아닐 때 Day 1 탐색
         if not in_rally:
-            is_at_low = (l[i] <= lookback_min_low) or (l[i - 1] <= lookback_min_low) or (l[i] < l[i - 1])
             if is_at_low and c[i] > c[i - 1]:
                 in_rally = True
                 rally_day = 1
                 day1_low = min(l[i], l[i - 1])
                 ftd_idx = -1
+                ftd_low = 0.0
         else:
             rally_day += 1
 
-            # Day 1 저점 이탈 검사
-            if l[i] < day1_low:
-                # FTD 발생 후 5거래일 이내 저점 이탈 시 실패 마킹
-                if ftd_idx != -1 and (i - ftd_idx) <= 5:
+            # 반등 실패 / FTD 실패 검사
+            # - FTD 이전: 장중 Day 1 저점 이탈 시 반등 시도 리셋
+            # - FTD 이후: 장중 Day 1 저점 이탈 또는 종가 기준 FTD 당일 저점 이탈 시 실패 처리
+            failed_ftd = (ftd_idx != -1) and (l[i] < day1_low or c[i] < ftd_low)
+            broken_rally = (ftd_idx == -1) and (l[i] < day1_low)
+            if failed_ftd or broken_rally:
+                if failed_ftd:
                     ftd_status_series.iloc[ftd_idx] = "failed"
                 in_rally = False
                 rally_day = 0
                 ftd_idx = -1
+                ftd_low = 0.0
 
                 # 이탈 당일 바로 새로운 Day 1 형성 가능한지 확인
-                lookback_window = min(i, 10)
-                lookback_min_low = np.min(l[i - lookback_window:i])
-                is_at_low = (l[i] <= lookback_min_low) or (l[i - 1] <= lookback_min_low) or (l[i] < l[i - 1])
                 if is_at_low and c[i] > c[i - 1]:
                     in_rally = True
                     rally_day = 1
                     day1_low = min(l[i], l[i - 1])
                 continue
 
-            # Day 4 ~ Day 7 사이 FTD 탐지 (오닐 기준 1.5% 이상 상승 및 거래량 증가)
-            if 4 <= rally_day <= 7 and ftd_idx == -1:
+            # Day 4 ~ Day 15 사이 FTD 탐지 (오닐/IBD 기준: +1.5% 이상 상승 및 전일 대비 거래량 증가)
+            if 4 <= rally_day <= 15 and ftd_idx == -1:
                 vol_up = v[i] > v[i - 1]
                 gain_pct = (c[i] / c[i - 1] - 1.0) if c[i - 1] > 0 else 0.0
                 if vol_up and gain_pct >= 0.015:
                     is_ftd_series.iloc[i] = True
                     ftd_status_series.iloc[i] = "confirmed"
                     ftd_idx = i
+                    ftd_low = l[i]
 
-            # FTD 발생 후 5거래일 검증 기간 경과 시 또는 Day 7 이후 FTD 미발생 시 랠리 사이클 리셋
+            # FTD 발생 후 20거래일 검증 기간 경과 시 확정 종료, Day 15까지 미발생 시 랠리 사이클 리셋
             if ftd_idx != -1:
-                if (i - ftd_idx) >= 5:
+                if (i - ftd_idx) >= 20:
                     in_rally = False
                     rally_day = 0
                     ftd_idx = -1
-            elif rally_day > 7:
+                    ftd_low = 0.0
+            elif rally_day >= 15:
                 in_rally = False
                 rally_day = 0
 

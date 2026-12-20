@@ -890,6 +890,10 @@ class DailyFocusAddResponse(BaseModel):
 class DailyFocusStatusResponse(BaseModel):
     code: str
     in_daily_focus: bool
+    entry_price: Optional[float] = None
+    stop_price: Optional[float] = None
+    sell_price: Optional[float] = None
+    atr14: Optional[float] = None
 
 
 

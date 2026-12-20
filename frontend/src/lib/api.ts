@@ -1236,7 +1236,7 @@ export interface AvwapChartResponse {
 // 국내 개별주 AVWAP 가격 DB (선택 소스 우선, 없으면 백엔드가 나머지로 fallback)
 export type KrPriceSource = "stock_price" | "marcap";
 
-export type ChartDrawingType = "hline" | "trendline" | "fib" | "channel" | "note";
+export type ChartDrawingType = "hline" | "trendline" | "fib" | "channel" | "note" | "long_pos";
 
 export interface ChartDrawingPoint {
   time: string;
@@ -1298,6 +1298,10 @@ export interface DailyFocusAddResponse {
 export interface DailyFocusStatusResponse {
   code: string;
   in_daily_focus: boolean;
+  entry_price?: number | null;
+  stop_price?: number | null;
+  sell_price?: number | null;
+  atr14?: number | null;
 }
 
 // Supply Demand (AVWAP 수급) Types

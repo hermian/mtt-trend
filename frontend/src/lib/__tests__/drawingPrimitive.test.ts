@@ -156,5 +156,26 @@ describe("drawingPrimitive hit-testing & drag math", () => {
       { time: "2026-01-10", price: 550 },
       { time: "2026-01-09", price: 650 },
     ]);
+
+    // 4. long_pos: dragging stop handle (1) auto-recalculates 3R target; target handle (2) is manual
+    const lpOrig: DragPointSnapshot[] = [
+      { time: "2026-01-02", price: 500, logicalIndex: 1, y: 500 }, // entry
+      { time: "2026-01-05", price: 450, logicalIndex: 4, y: 550 }, // stop (-50)
+      { time: "2026-01-05", price: 650, logicalIndex: 4, y: 350 }, // target (+150, 3R)
+    ];
+    // Move stop down to price=420 (y=580) -> risk=80 -> 3R target = 500 + 240 = 740
+    const lpStopMoved = computeDraggedPoints("long_pos", lpOrig, 1, 2, 550, 2, 580, DATES, coordToPrice);
+    expect(lpStopMoved).toEqual([
+      { time: "2026-01-02", price: 500 },
+      { time: "2026-01-05", price: 420 },
+      { time: "2026-01-05", price: 740 },
+    ]);
+    // Move target manually to price=700 (y=300) -> stop stays 450
+    const lpTargetMoved = computeDraggedPoints("long_pos", lpOrig, 2, 2, 350, 2, 300, DATES, coordToPrice);
+    expect(lpTargetMoved).toEqual([
+      { time: "2026-01-02", price: 500 },
+      { time: "2026-01-05", price: 450 },
+      { time: "2026-01-05", price: 700 },
+    ]);
   });
 });

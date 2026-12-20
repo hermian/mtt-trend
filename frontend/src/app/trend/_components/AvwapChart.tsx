@@ -149,6 +149,8 @@ function toDimColor(hexOrRgb: string, alpha: number = 0.5): string {
   return `rgba(148, 163, 184, ${alpha})`;
 }
 
+const EMPTY_DRAWINGS: ChartDrawingResponse[] = [];
+
 export function AvwapChart() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -1008,6 +1010,32 @@ export function AvwapChart() {
     return atrMMap.get(time) ?? null;
   }, [chartData?.points, atrMMap]);
 
+  // ATR10 (Wilder's RMA 10 of True Range) for Long Position 3×ATR10 default stop
+  const latestAtr10 = useMemo(() => {
+    const pts = chartData?.points;
+    if (!pts || pts.length < 2) return null;
+    const trs: number[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const h = toFiniteNumber(pts[i].high) ?? toFiniteNumber(pts[i].close);
+      const l = toFiniteNumber(pts[i].low) ?? toFiniteNumber(pts[i].close);
+      const prevC = i > 0 ? toFiniteNumber(pts[i - 1].close) : null;
+      if (h == null || l == null) continue;
+      const tr = prevC != null
+        ? Math.max(h - l, Math.abs(h - prevC), Math.abs(l - prevC))
+        : h - l;
+      trs.push(tr);
+    }
+    const period = 10;
+    if (trs.length < period) return null;
+    let atr = trs.slice(0, period).reduce((a, b) => a + b, 0) / period;
+    for (let i = period; i < trs.length; i++) {
+      atr = (atr * (period - 1) + trs[i]) / period;
+    }
+    return Number.isFinite(atr) && atr > 0 ? atr : null;
+  }, [chartData?.points]);
+  const latestAtr10Ref = useRef<number | null>(null);
+  latestAtr10Ref.current = latestAtr10 ?? latestAtrMInfo?.atr14 ?? null;
+
   // ADX (14) & PDI / MDI calculation
   const adxResult = useMemo<AdxResult | null>(() => {
     if (!chartData?.points || chartData.points.length === 0) return null;
@@ -1219,7 +1247,7 @@ export function AvwapChart() {
   }, []);
 
   const currentTarget = symbol || market;
-  const { data: savedDrawings = [] } = useAvwapDrawings(currentTarget, !!chartData);
+  const { data: savedDrawings = EMPTY_DRAWINGS } = useAvwapDrawings(currentTarget, !!chartData);
   const currentTargetRef = useRef(currentTarget);
   currentTargetRef.current = currentTarget;
 
@@ -1356,15 +1384,147 @@ export function AvwapChart() {
   }, [currentTarget, queryClient]);
 
   const [hlinePriceInput, setHlinePriceInput] = useState<string>("");
+  const [longPosInputs, setLongPosInputs] = useState<{ entry: string; stop: string; target: string }>({
+    entry: "",
+    stop: "",
+    target: "",
+  });
+  const [longPosSyncFeedback, setLongPosSyncFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     const sel = savedDrawings.find((d) => d.id === selectedDrawingId);
-    if (sel?.drawing_type === "hline" && sel.points.length > 0) {
-      setHlinePriceInput(String(Math.round(sel.points[0].price)));
-    } else {
-      setHlinePriceInput("");
-    }
+    const nextHline =
+      sel?.drawing_type === "hline" && sel.points.length > 0
+        ? String(Math.round(sel.points[0].price))
+        : "";
+    setHlinePriceInput((prev) => (prev === nextHline ? prev : nextHline));
+
+    const nextLong =
+      sel?.drawing_type === "long_pos" && sel.points.length >= 3
+        ? {
+            entry: String(Math.round(sel.points[0].price)),
+            stop: String(Math.round(sel.points[1].price)),
+            target: String(Math.round(sel.points[2].price)),
+          }
+        : { entry: "", stop: "", target: "" };
+    setLongPosInputs((prev) =>
+      prev.entry === nextLong.entry && prev.stop === nextLong.stop && prev.target === nextLong.target
+        ? prev
+        : nextLong
+    );
+    setLongPosSyncFeedback((prev) => (prev === null ? prev : null));
   }, [selectedDrawingId, savedDrawings]);
+
+  const commitLongPosPoints = useCallback(
+    async (sel: ChartDrawingResponse, entry: number, stop: number, target: number) => {
+      const nextEntry = Math.max(1, Math.round(entry));
+      const nextStop = Math.max(1, Math.min(nextEntry - 1, Math.round(stop)));
+      const nextTarget = Math.max(nextEntry + 1, Math.round(target));
+      const nextPoints: ChartDrawingPoint[] = [
+        { ...sel.points[0], price: nextEntry },
+        { ...sel.points[1], price: nextStop },
+        { ...sel.points[2], price: nextTarget },
+      ];
+      const updatedList = drawingsRef.current.map((d) =>
+        d.id === sel.id ? { ...d, points: nextPoints } : d
+      );
+      drawingsRef.current = updatedList;
+      drawingPrimitiveRef.current?.setState(updatedList, null, sel.id, sortedDatesRef.current);
+      queryClient.setQueryData<ChartDrawingResponse[]>(["avwapDrawings", currentTarget], updatedList);
+      setLongPosInputs({
+        entry: String(nextEntry),
+        stop: String(nextStop),
+        target: String(nextTarget),
+      });
+      try {
+        await api.updateAvwapDrawing(sel.id, { points: nextPoints });
+        await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+      } catch (e) {
+        console.error("Failed to update long_pos:", e);
+        await queryClient.invalidateQueries({ queryKey: ["avwapDrawings", currentTarget] });
+      }
+    },
+    [currentTarget, queryClient]
+  );
+
+  const handleApplyLongPosInputs = useCallback(async () => {
+    const sel = drawingsRef.current.find((d) => d.id === selectedDrawingIdRef.current);
+    if (!sel || sel.drawing_type !== "long_pos" || sel.points.length < 3) return;
+    const origEntry = Math.round(sel.points[0].price);
+    const origStop = Math.round(sel.points[1].price);
+    const origTarget = Math.round(sel.points[2].price);
+
+    const parsedEntry = Math.round(Number(longPosInputs.entry.replace(/,/g, "").trim()));
+    const parsedStop = Math.round(Number(longPosInputs.stop.replace(/,/g, "").trim()));
+    const parsedTarget = Math.round(Number(longPosInputs.target.replace(/,/g, "").trim()));
+    if (!Number.isFinite(parsedEntry) || parsedEntry <= 0) return;
+
+    const entryChanged = parsedEntry !== origEntry;
+    const stopChanged = Number.isFinite(parsedStop) && parsedStop > 0 && parsedStop !== origStop;
+    const targetChanged = Number.isFinite(parsedTarget) && parsedTarget > 0 && parsedTarget !== origTarget;
+
+    let finalStop = Number.isFinite(parsedStop) && parsedStop > 0 ? parsedStop : origStop;
+    let finalTarget = Number.isFinite(parsedTarget) && parsedTarget > 0 ? parsedTarget : origTarget;
+
+    if (entryChanged && !stopChanged && !targetChanged) {
+      const atr = latestAtr10Ref.current ?? Math.max(1, parsedEntry * 0.03);
+      finalStop = Math.max(1, Math.min(parsedEntry - 1, Math.round(parsedEntry - 3 * atr)));
+      finalTarget = Math.round(parsedEntry + 3 * (parsedEntry - finalStop));
+    } else if ((stopChanged || entryChanged) && !targetChanged) {
+      finalStop = Math.max(1, Math.min(parsedEntry - 1, finalStop));
+      finalTarget = Math.round(parsedEntry + 3 * (parsedEntry - finalStop));
+    }
+    await commitLongPosPoints(sel, parsedEntry, finalStop, finalTarget);
+  }, [commitLongPosPoints, longPosInputs]);
+
+  const handleLongPosPreset = useCallback(
+    async (mode: "atr3" | 2 | 3 | 5) => {
+      const sel = drawingsRef.current.find((d) => d.id === selectedDrawingIdRef.current);
+      if (!sel || sel.drawing_type !== "long_pos" || sel.points.length < 3) return;
+      const entry = Math.round(sel.points[0].price);
+      let stop = Math.round(sel.points[1].price);
+      let target = Math.round(sel.points[2].price);
+      if (mode === "atr3") {
+        const atr = latestAtr10Ref.current ?? Math.max(1, entry * 0.03);
+        stop = Math.max(1, Math.min(entry - 1, Math.round(entry - 3 * atr)));
+        target = Math.round(entry + 3 * (entry - stop));
+      } else {
+        target = Math.round(entry + mode * Math.max(1, entry - stop));
+      }
+      await commitLongPosPoints(sel, entry, stop, target);
+    },
+    [commitLongPosPoints]
+  );
+
+  const handleLoadLongPosFromDailyFocus = useCallback(async () => {
+    const sel = drawingsRef.current.find((d) => d.id === selectedDrawingIdRef.current);
+    if (!sel || sel.drawing_type !== "long_pos" || sel.points.length < 3 || !activeSymbolCode) return;
+    try {
+      const df = await api.checkDailyFocus(activeSymbolCode);
+      if (!df.in_daily_focus || !df.entry_price || df.entry_price <= 0) {
+        setLongPosSyncFeedback("가격 없음");
+        setTimeout(() => setLongPosSyncFeedback(null), 2500);
+        return;
+      }
+      const entry = Math.round(df.entry_price);
+      const atr = df.atr14 && df.atr14 > 0 ? df.atr14 : (latestAtr10Ref.current ?? Math.max(1, entry * 0.03));
+      const stop =
+        df.stop_price && df.stop_price > 0 && df.stop_price < entry
+          ? Math.round(df.stop_price)
+          : Math.max(1, Math.min(entry - 1, Math.round(entry - 3 * atr)));
+      const target =
+        df.sell_price && df.sell_price > entry
+          ? Math.round(df.sell_price)
+          : Math.round(entry + 3 * (entry - stop));
+      await commitLongPosPoints(sel, entry, stop, target);
+      setLongPosSyncFeedback("불러옴 ✓");
+      setTimeout(() => setLongPosSyncFeedback(null), 2500);
+    } catch (e) {
+      console.error("Failed to load Daily Focus prices:", e);
+      setLongPosSyncFeedback("실패");
+      setTimeout(() => setLongPosSyncFeedback(null), 2500);
+    }
+  }, [activeSymbolCode, commitLongPosPoints]);
 
   const handleApplyHlinePrice = useCallback(async () => {
     const sel = drawingsRef.current.find((d) => d.id === selectedDrawingIdRef.current);
@@ -2902,10 +3062,32 @@ export function AvwapChart() {
             if (tool && param.point && typeof (candleSeries as any).coordinateToPrice === "function") {
               const price = (candleSeries as any).coordinateToPrice(param.point.y);
               if (price !== null && Number.isFinite(price)) {
-                const finalPrice = tool === "hline" ? Math.round(price) : price;
-                const nextPts = [...draftDrawingPointsRef.current, { time: clickedDate, price: finalPrice }];
-                const needed = tool === "hline" || tool === "note" ? 1 : tool === "channel" ? 3 : 2;
-                if (nextPts.length < needed) {
+                let nextPts: ChartDrawingPoint[];
+                const needed =
+                  tool === "hline" || tool === "note" || tool === "long_pos"
+                    ? 1
+                    : tool === "channel"
+                    ? 3
+                    : 2;
+                if (tool === "long_pos") {
+                  const entryPrice = Math.max(1, Math.round(price));
+                  const atr = latestAtr10Ref.current ?? Math.max(1, entryPrice * 0.03);
+                  const stopPrice = Math.max(1, Math.min(entryPrice - 1, Math.round(entryPrice - 3 * atr)));
+                  const targetPrice = Math.round(entryPrice + 3 * (entryPrice - stopPrice));
+                  const dates = sortedDatesRef.current;
+                  const startIdx = resolveDateIndex(clickedDate, dates);
+                  const endIdx = Math.min(dates.length - 1, Math.max(startIdx, startIdx + 15));
+                  const endDate = dates[endIdx] ?? clickedDate;
+                  nextPts = [
+                    { time: clickedDate, price: entryPrice },
+                    { time: endDate, price: stopPrice },
+                    { time: endDate, price: targetPrice },
+                  ];
+                } else {
+                  const finalPrice = tool === "hline" ? Math.round(price) : price;
+                  nextPts = [...draftDrawingPointsRef.current, { time: clickedDate, price: finalPrice }];
+                }
+                if (tool !== "long_pos" && nextPts.length < needed) {
                   draftDrawingPointsRef.current = nextPts;
                   setDraftDrawingPoints(nextPts);
                 } else {
@@ -5487,8 +5669,9 @@ export function AvwapChart() {
             {([
               { id: "hline", label: "수평", title: "수평선 그리기 (1클릭)" },
               { id: "trendline", label: "추세", title: "추세선 그리기 (2클릭)" },
-              { id: "fib", label: "피보", title: "피보나치 되돌림 (2클릭)" },
+              { id: "fib", label: "피보", title: "피보나치 되돌림/확장 (2클릭)" },
               { id: "channel", label: "채널", title: "평행 채널 (3클릭)" },
+              { id: "long_pos", label: "매수", title: "매수 포지션 박스 (1클릭: 진입·3×ATR10 손절·3R 익절)" },
               { id: "note", label: "📝메모", title: "접이식 텍스트 메모 추가 (1클릭)" },
             ] as const).map((tool) => (
               <button
@@ -5529,9 +5712,102 @@ export function AvwapChart() {
             const canExtend =
               selDrawing?.drawing_type === "trendline" ||
               selDrawing?.drawing_type === "fib" ||
-              selDrawing?.drawing_type === "channel";
+              selDrawing?.drawing_type === "channel" ||
+              selDrawing?.drawing_type === "long_pos";
             return (
-              <div className="inline-flex items-center gap-1">
+              <div className="inline-flex flex-wrap items-center gap-1">
+                {selDrawing?.drawing_type === "long_pos" && (
+                  <div className="inline-flex flex-wrap items-center gap-1 bg-gray-800/90 border border-amber-500/70 rounded-lg px-1.5 py-0.5">
+                    <span className="text-[10px] text-gray-300 font-bold">진입</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={longPosInputs.entry}
+                      onChange={(e) =>
+                        setLongPosInputs((p) => ({ ...p, entry: e.target.value.replace(/[^0-9,]/g, "") }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleApplyLongPosInputs();
+                        }
+                      }}
+                      className="w-16 bg-gray-900 text-white font-mono text-[11px] px-1 py-0.5 rounded border border-gray-700 focus:outline-none focus:border-amber-400 text-right"
+                      title="진입가만 수정 시 손절(3×ATR10)·익절(3R) 자동 갱신"
+                    />
+                    <span className="text-[10px] text-sky-300 font-bold">손절</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={longPosInputs.stop}
+                      onChange={(e) =>
+                        setLongPosInputs((p) => ({ ...p, stop: e.target.value.replace(/[^0-9,]/g, "") }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleApplyLongPosInputs();
+                        }
+                      }}
+                      className="w-16 bg-gray-900 text-sky-200 font-mono text-[11px] px-1 py-0.5 rounded border border-sky-700/80 focus:outline-none focus:border-sky-400 text-right"
+                      title="손절가 수정 시 익절(3R) 자동 재계산"
+                    />
+                    <span className="text-[10px] text-rose-300 font-bold">익절</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={longPosInputs.target}
+                      onChange={(e) =>
+                        setLongPosInputs((p) => ({ ...p, target: e.target.value.replace(/[^0-9,]/g, "") }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleApplyLongPosInputs();
+                        }
+                      }}
+                      className="w-16 bg-gray-900 text-rose-200 font-mono text-[11px] px-1 py-0.5 rounded border border-rose-700/80 focus:outline-none focus:border-rose-400 text-right"
+                      title="익절가 수동 입력"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyLongPosInputs}
+                      className="px-1.5 py-0.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-[10px] font-bold"
+                    >
+                      적용
+                    </button>
+                    <span className="text-gray-600">|</span>
+                    <button
+                      type="button"
+                      onClick={() => handleLongPosPreset("atr3")}
+                      className="px-1.5 py-0.5 bg-sky-900/70 hover:bg-sky-800 text-sky-200 rounded text-[10px] font-bold"
+                      title="손절가=진입가-3×ATR10, 익절가=3R로 복구"
+                    >
+                      3×ATR
+                    </button>
+                    {([2, 3, 5] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => handleLongPosPreset(r)}
+                        className="px-1.5 py-0.5 bg-rose-900/60 hover:bg-rose-800 text-rose-200 rounded text-[10px] font-bold"
+                        title={`익절가를 ${r}R로 설정`}
+                      >
+                        {r}R
+                      </button>
+                    ))}
+                    {activeSymbolCode && dailyFocusStatus?.in_daily_focus && (
+                      <button
+                        type="button"
+                        onClick={handleLoadLongPosFromDailyFocus}
+                        className="px-1.5 py-0.5 bg-emerald-800/80 hover:bg-emerald-700 text-emerald-100 rounded text-[10px] font-bold"
+                        title="Streamlit Daily Focus의 진입가·손절가·익절가를 읽기 전용으로 불러와 박스에 적용"
+                      >
+                        📥 {longPosSyncFeedback || "Daily Focus 불러오기"}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {selDrawing?.drawing_type === "hline" && (
                   <div className="inline-flex items-center gap-1 bg-gray-800/90 border border-sky-600/80 rounded-lg px-1.5 py-0.5">
                     <span className="text-[10px] text-sky-300 font-bold">가격</span>
@@ -6559,6 +6835,8 @@ export function AvwapChart() {
                   ✏️{" "}
                   {activeDrawingTool === "hline"
                     ? "수평선: 차트 위치를 클릭하세요"
+                    : activeDrawingTool === "long_pos"
+                    ? "매수 포지션: 진입 가격 위치를 클릭하세요 (3×ATR10 손절 · 3R 익절 자동)"
                     : activeDrawingTool === "note"
                     ? "메모: 차트 위치를 클릭하세요"
                     : activeDrawingTool === "channel"

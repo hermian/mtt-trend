@@ -99,6 +99,38 @@ function getExtendedEnd(
   return { endX: p2.x, endY: p2.y };
 }
 
+function getLongPosGeometry(
+  d: ChartDrawingResponse,
+  chart: IChartApi,
+  series: ISeriesApi<SeriesType>,
+  sortedDates: string[],
+  paneWidth: number
+) {
+  if (d.points.length < 3) return null;
+  const pEntry = toXY(chart, series, d.points[0], sortedDates);
+  const pStop = toXY(chart, series, d.points[1], sortedDates);
+  const pTarget = toXY(chart, series, d.points[2], sortedDates);
+  if (!pEntry || !pStop || !pTarget) return null;
+
+  const leftX = Math.min(pEntry.x, pStop.x);
+  const rawRightX = Math.max(pEntry.x, pStop.x);
+  const rightX = d.extend_right ? paneWidth : Math.max(rawRightX, leftX + 70);
+  const midX = (leftX + rightX) / 2;
+  return {
+    leftX,
+    rightX,
+    midX,
+    entryY: pEntry.y,
+    stopY: pStop.y,
+    targetY: pTarget.y,
+    handles: [
+      { x: rightX, y: pEntry.y }, // 0: box width
+      { x: midX, y: pStop.y },    // 1: stop price (+ auto 3R)
+      { x: midX, y: pTarget.y },  // 2: target price (manual)
+    ],
+  };
+}
+
 export function hitTestDrawingDetail(
   px: number,
   py: number,
@@ -122,6 +154,22 @@ export function hitTestDrawingDetail(
 
   for (const d of orderedForHandles) {
     if (d.drawing_type === "note" || d.drawing_type === "hline") continue;
+    if (d.drawing_type === "long_pos") {
+      const geo = getLongPosGeometry(d, chart, series, sortedDates, paneWidth);
+      if (!geo) continue;
+      // Check circular handles first
+      for (let idx = 0; idx < geo.handles.length; idx++) {
+        if (Math.hypot(px - geo.handles[idx].x, py - geo.handles[idx].y) <= handleRadius) {
+          return { drawingId: d.id, handleIndex: idx };
+        }
+      }
+      // Allow dragging anywhere along the stop border (1) or target border (2)
+      if (px >= geo.leftX - threshold && px <= geo.rightX + threshold) {
+        if (Math.abs(py - geo.stopY) <= threshold) return { drawingId: d.id, handleIndex: 1 };
+        if (Math.abs(py - geo.targetY) <= threshold) return { drawingId: d.id, handleIndex: 2 };
+      }
+      continue;
+    }
     const handleCount =
       d.drawing_type === "channel"
         ? Math.min(d.points.length, 3)
@@ -200,6 +248,20 @@ export function hitTestDrawingDetail(
           return { drawingId: d.id, handleIndex: null };
         }
       }
+    } else if (d.drawing_type === "long_pos" && d.points.length >= 3) {
+      const geo = getLongPosGeometry(d, chart, series, sortedDates, paneWidth);
+      if (geo) {
+        const topY = Math.min(geo.targetY, geo.entryY, geo.stopY);
+        const botY = Math.max(geo.targetY, geo.entryY, geo.stopY);
+        if (
+          px >= geo.leftX - threshold &&
+          px <= geo.rightX + threshold &&
+          py >= topY - threshold &&
+          py <= botY + threshold
+        ) {
+          return { drawingId: d.id, handleIndex: null };
+        }
+      }
     }
   }
   return null;
@@ -241,6 +303,62 @@ export function computeDraggedPoints(
     const newPrice = coordToPrice(origPoints[0].y + deltaY);
     if (newPrice === null || !Number.isFinite(newPrice)) return null;
     return [{ time: origPoints[0].time, price: Math.round(newPrice) }];
+  }
+
+  if (drawingType === "long_pos" && origPoints.length >= 3) {
+    const entry = origPoints[0].price;
+    const stop = origPoints[1].price;
+    const target = origPoints[2].price;
+    if (handleIndex === 0) {
+      // Stretch box width horizontally
+      const clampedIdx = Math.max(0, Math.min(maxIdx, Math.round(curLogical)));
+      const endTime = sortedDates[clampedIdx];
+      return [
+        { time: origPoints[0].time, price: entry },
+        { time: endTime, price: stop },
+        { time: endTime, price: target },
+      ];
+    }
+    if (handleIndex === 1) {
+      // Drag stop price -> auto-recalculate 3R target
+      const rawStop = coordToPrice(curY);
+      if (rawStop === null || !Number.isFinite(rawStop)) return null;
+      const newStop = Math.max(1, Math.min(Math.round(entry) - 1, Math.round(rawStop)));
+      const newTarget = Math.round(entry + 3 * (entry - newStop));
+      return [
+        { time: origPoints[0].time, price: Math.round(entry) },
+        { time: origPoints[1].time, price: newStop },
+        { time: origPoints[2].time, price: newTarget },
+      ];
+    }
+    if (handleIndex === 2) {
+      // Drag target price manually
+      const rawTarget = coordToPrice(curY);
+      if (rawTarget === null || !Number.isFinite(rawTarget)) return null;
+      const newTarget = Math.max(Math.round(entry) + 1, Math.round(rawTarget));
+      return [
+        { time: origPoints[0].time, price: Math.round(entry) },
+        { time: origPoints[1].time, price: Math.round(stop) },
+        { time: origPoints[2].time, price: newTarget },
+      ];
+    }
+    // Whole-position drag
+    const rawDeltaIdx = Math.round(curLogical) - Math.round(startLogical);
+    let minOrig = Infinity;
+    let maxOrig = -Infinity;
+    for (const p of origPoints) {
+      if (p.logicalIndex < minOrig) minOrig = p.logicalIndex;
+      if (p.logicalIndex > maxOrig) maxOrig = p.logicalIndex;
+    }
+    const clampedDelta = Math.max(-minOrig, Math.min(maxIdx - maxOrig, rawDeltaIdx));
+    const next: ChartDrawingPoint[] = [];
+    for (const p of origPoints) {
+      const newPrice = coordToPrice(p.y + deltaY);
+      if (newPrice === null || !Number.isFinite(newPrice)) return null;
+      const nextIdx = Math.max(0, Math.min(maxIdx, p.logicalIndex + clampedDelta));
+      next.push({ time: sortedDates[nextIdx], price: Math.max(1, Math.round(newPrice)) });
+    }
+    return next;
   }
 
   if (handleIndex !== null && handleIndex >= 0 && handleIndex < origPoints.length) {
@@ -435,6 +553,72 @@ class DrawingPaneRenderer implements IPrimitivePaneRenderer {
             }
           }
           this._drawHandles(ctx, [p1, p2], isSel || isPreview);
+        } else if (d.drawing_type === "long_pos" && d.points.length >= 3) {
+          const geo = getLongPosGeometry(d, chart, series, sortedDates, mediaSize.width);
+          if (!geo) continue;
+
+          const entryPrice = Math.round(d.points[0].price);
+          const stopPrice = Math.round(d.points[1].price);
+          const targetPrice = Math.round(d.points[2].price);
+          const risk = entryPrice - stopPrice;
+          const reward = targetPrice - entryPrice;
+          const rMult = risk > 0 ? reward / risk : 0;
+          const stopPct = entryPrice > 0 ? ((stopPrice - entryPrice) / entryPrice) * 100 : 0;
+          const targetPct = entryPrice > 0 ? ((targetPrice - entryPrice) / entryPrice) * 100 : 0;
+          const boxW = geo.rightX - geo.leftX;
+
+          // Upper profit box (Entry <-> Target) in red
+          const topY = Math.min(geo.targetY, geo.entryY);
+          const topH = Math.abs(geo.entryY - geo.targetY);
+          ctx.save();
+          ctx.fillStyle = "rgba(239, 68, 68, 0.16)";
+          ctx.fillRect(geo.leftX, topY, boxW, topH);
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = isSel ? 2 : 1.5;
+          ctx.setLineDash([]);
+          ctx.strokeRect(geo.leftX, topY, boxW, topH);
+
+          // Lower risk box (Entry <-> Stop) in sky blue
+          const botY = Math.min(geo.entryY, geo.stopY);
+          const botH = Math.abs(geo.stopY - geo.entryY);
+          ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
+          ctx.fillRect(geo.leftX, botY, boxW, botH);
+          ctx.strokeStyle = "#38bdf8";
+          ctx.strokeRect(geo.leftX, botY, boxW, botH);
+
+          // Entry divider line
+          const ey = Math.round(geo.entryY) + 0.5;
+          ctx.strokeStyle = isSel ? "#fbbf24" : "#f8fafc";
+          ctx.lineWidth = isSel ? 2 : 1.5;
+          ctx.beginPath();
+          ctx.moveTo(geo.leftX, ey);
+          ctx.lineTo(geo.rightX, ey);
+          ctx.stroke();
+
+          // Labels (integer prices, %, R multiple)
+          ctx.font = "bold 10px monospace";
+          ctx.fillStyle = "#fca5a5";
+          ctx.fillText(
+            `익절 ${targetPrice.toLocaleString()} (+${targetPct.toFixed(1)}% · ${rMult.toFixed(1)}R)`,
+            geo.leftX + 5,
+            Math.min(geo.targetY, geo.entryY) + 12
+          );
+          ctx.fillStyle = isSel ? "#fde68a" : "#f8fafc";
+          ctx.fillText(
+            `진입 ${entryPrice.toLocaleString()}  R:R 1:${rMult.toFixed(1)}`,
+            geo.leftX + 5,
+            ey - 4
+          );
+          ctx.fillStyle = "#7dd3fc";
+          ctx.fillText(
+            `손절 ${stopPrice.toLocaleString()} (${stopPct.toFixed(1)}% · -1R)`,
+            geo.leftX + 5,
+            Math.max(geo.stopY, geo.entryY) - 4
+          );
+          ctx.restore();
+
+          ctx.strokeStyle = "#fbbf24";
+          this._drawHandles(ctx, geo.handles, isSel || isPreview);
         }
       }
       ctx.restore();

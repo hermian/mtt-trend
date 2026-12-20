@@ -588,13 +588,23 @@ def check_daily_focus(code: str = Query(..., min_length=1)):
         raise HTTPException(status_code=400, detail="종목코드가 비어 있습니다.")
     with closing(_open_watchlist_db()) as conn:
         row = conn.execute(
-            """SELECT 1 FROM watch_items wi
+            """SELECT wi.entry_price, wi.stop_price, wi.sell_price, wi.atr14
+               FROM watch_items wi
                JOIN watch_groups wg ON wg.id = wi.group_id
                WHERE wg.name = ? AND wi.code = ?
                LIMIT 1""",
             (_DAILY_FOCUS_GROUP, clean_code),
         ).fetchone()
-    return DailyFocusStatusResponse(code=clean_code, in_daily_focus=row is not None)
+    if row is None:
+        return DailyFocusStatusResponse(code=clean_code, in_daily_focus=False)
+    return DailyFocusStatusResponse(
+        code=clean_code,
+        in_daily_focus=True,
+        entry_price=row["entry_price"],
+        stop_price=row["stop_price"],
+        sell_price=row["sell_price"],
+        atr14=row["atr14"],
+    )
 
 
 @router.post("/watchlist/daily-focus", response_model=DailyFocusAddResponse)

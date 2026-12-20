@@ -104,5 +104,7 @@ describe("WeeklyTop20Panel", () => {
       "href",
       `/trend?tab=avwap&symbol=005930&name=${encodeURIComponent("삼성전자")}&type=stock&country=kr`
     );
+    expect(avwapLink).toHaveAttribute("target", "_blank");
+    expect(avwapLink).toHaveAttribute("rel", "noopener noreferrer");
   });
 });

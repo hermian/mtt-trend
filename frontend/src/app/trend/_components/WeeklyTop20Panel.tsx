@@ -661,6 +661,8 @@ export const WeeklyTop20Panel: React.FC = () => {
             <div className="flex items-center gap-1.5 shrink-0">
               <Link
                 href={`/trend?tab=avwap&symbol=${encodeURIComponent(selectedStock.code)}&name=${encodeURIComponent(selectedStock.name)}&type=stock&country=kr`}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="px-2 py-0.5 rounded bg-indigo-600/80 hover:bg-indigo-500 text-[10px] font-bold text-white transition-colors"
               >
                 AVWAP

@@ -97,8 +97,12 @@ describe("WeeklyTop20Panel", () => {
     const badge = screen.getByTestId(`top20-count-${mockWeeks[59]}-005930`);
     expect(badge.textContent).toBe("3회");
 
-    // Clicking cell opens floating history panel with AVWAP link
+    // Clicking cell opens floating history panel with AVWAP link carrying symbol/name/type/country
     fireEvent.click(badge);
-    expect(screen.getByText("AVWAP")).toBeInTheDocument();
+    const avwapLink = screen.getByRole("link", { name: "AVWAP" });
+    expect(avwapLink).toHaveAttribute(
+      "href",
+      `/trend?tab=avwap&symbol=005930&name=${encodeURIComponent("삼성전자")}&type=stock&country=kr`
+    );
   });
 });

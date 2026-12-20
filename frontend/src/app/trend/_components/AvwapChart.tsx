@@ -72,6 +72,8 @@ import {
 } from "@/lib/supertrend";
 import { SupertrendBandPrimitive, type SupertrendBandItem } from "@/lib/supertrendBandPrimitive";
 import { HlcBarPrimitive, type HlcBarItem } from "@/lib/hlcBarPrimitive";
+import { computeVsaSignals, DEFAULT_VSA_CONFIG, type VsaConfig } from "@/lib/vsa";
+import { VsaPrimitive } from "@/lib/vsaPrimitive";
 import { KojiroChart } from "./KojiroChart";
 import { MonthlyGridPrimitive, type MonthlyGridItem } from "@/lib/monthlyGridPrimitive";
 import { SupertrendSettingsPopover } from "./SupertrendSettingsPopover";
@@ -478,6 +480,25 @@ export function AvwapChart() {
     }
     return true;
   });
+  const [showVsa, setShowVsa] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_vsa_enabled");
+        if (saved !== null) return JSON.parse(saved);
+      } catch {}
+    }
+    return true;
+  });
+  const [vsaConfig, setVsaConfig] = useState<VsaConfig>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_vsa_config");
+        if (saved) return { ...DEFAULT_VSA_CONFIG, ...JSON.parse(saved) };
+      } catch {}
+    }
+    return DEFAULT_VSA_CONFIG;
+  });
+  const [showVsaPopover, setShowVsaPopover] = useState(false);
 
   // Legend/HUD Header 접힘/늘임 상태 (기본값: false = 1줄로 접힘)
   const [isLegendExpanded, setIsLegendExpanded] = useState<boolean>(() => {
@@ -569,6 +590,7 @@ export function AvwapChart() {
   const supertrendBandPrimitiveRef = useRef<SupertrendBandPrimitive | null>(null);
   const ichimokuPrimitiveRef = useRef<IchimokuCloudPrimitive | null>(null);
   const hlcBarPrimitiveRef = useRef<HlcBarPrimitive | null>(null);
+  const vsaPrimitiveRef = useRef<VsaPrimitive | null>(null);
   const monthlyGridPrimitivesRef = useRef<MonthlyGridPrimitive[]>([]);
   const supertrendUpMarkersRef = useRef<any>(null);
   const supertrendDnMarkersRef = useRef<any>(null);
@@ -765,6 +787,120 @@ export function AvwapChart() {
     if (!showIchimoku || !chartData?.points?.length) return { dates: [], points: [] };
     return calculateIchimoku(chartData.points);
   }, [showIchimoku, chartData?.points]);
+
+  const vsaResult = useMemo(() => {
+    if (!showVsa || interval !== "1D" || !chartData?.points?.length) return null;
+    const bars = chartData.points
+      .map((pt) => {
+        const time = toChartTime(pt.date);
+        if (!time) return null;
+        return {
+          time,
+          open: pt.open,
+          high: pt.high,
+          low: pt.low,
+          close: pt.close,
+          volume: pt.volume ?? 0,
+        };
+      })
+      .filter((b): b is NonNullable<typeof b> => b !== null);
+    return computeVsaSignals(bars, vsaConfig);
+  }, [showVsa, interval, chartData?.points, vsaConfig]);
+
+  const buildCombinedCandleMarkers = useCallback(() => {
+    const markers: any[] = [];
+    if (interval !== "1D" || !chartData?.points) return markers;
+
+    if (showDdFtd) {
+      for (const pt of chartData.points) {
+        const time = toChartTime(pt.date);
+        if (!time) continue;
+        if (pt.is_dd) {
+          markers.push({
+            time,
+            position: "aboveBar",
+            color: pt.dd_level === "danger" ? "#f43f5e" : "#ef4444",
+            shape: "arrowDown",
+            text: "",
+          });
+        }
+        if (pt.is_ftd) {
+          markers.push({
+            time,
+            position: "belowBar",
+            color: pt.ftd_status === "failed" ? "#94a3b8" : "#10b981",
+            shape: "arrowUp",
+            text: pt.ftd_status === "failed" ? "FTD(실패)" : "FTD",
+          });
+        }
+      }
+    }
+
+    if (showVsa && vsaResult) {
+      for (const sig of vsaResult.signals) {
+        if (sig.kind === "strength_candidate") {
+          markers.push({
+            time: sig.time,
+            position: "belowBar",
+            color: isLight ? "#ea580c" : "#fb923c",
+            shape: "circle",
+            text: "",
+          });
+        } else if (sig.kind === "buy_confirm") {
+          markers.push({
+            time: sig.time,
+            position: "belowBar",
+            color: isLight ? "#059669" : "#34d399",
+            shape: "arrowUp",
+            text: "B",
+          });
+        } else if (sig.kind === "buying_climax") {
+          markers.push({
+            time: sig.time,
+            position: "aboveBar",
+            color: isLight ? "#dc2626" : "#fb7185",
+            shape: "arrowDown",
+            text: "BC",
+          });
+        } else if (sig.kind === "long_stop" || sig.kind === "long_exit") {
+          markers.push({
+            time: sig.time,
+            position: "aboveBar",
+            color: isLight ? "#64748b" : "#94a3b8",
+            shape: "arrowDown",
+            text: sig.kind === "long_stop" ? "SL" : "EX",
+          });
+        } else if (sig.kind === "supply_candidate") {
+          markers.push({
+            time: sig.time,
+            position: "aboveBar",
+            color: isLight ? "#7e22ce" : "#c084fc",
+            shape: "circle",
+            text: "",
+          });
+        } else if (sig.kind === "sell_confirm") {
+          markers.push({
+            time: sig.time,
+            position: "aboveBar",
+            color: isLight ? "#9333ea" : "#d8b4fe",
+            shape: "arrowDown",
+            text: "S",
+          });
+        } else if (sig.kind === "stopping_volume") {
+          markers.push({
+            time: sig.time,
+            position: "belowBar",
+            color: isLight ? "#0284c7" : "#38bdf8",
+            shape: "arrowUp",
+            text: "SV",
+          });
+        }
+      }
+    }
+
+    markers.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    return markers;
+  }, [interval, chartData?.points, showDdFtd, showVsa, vsaResult, isLight]);
 
   // Supertrend calculation for the current chart points & config
   const supertrendSeries = useMemo(() => {
@@ -1745,6 +1881,7 @@ export function AvwapChart() {
       supertrendBandPrimitiveRef.current = null;
       ichimokuPrimitiveRef.current = null;
       hlcBarPrimitiveRef.current = null;
+      vsaPrimitiveRef.current = null;
       drawingPrimitiveRef.current = null;
       mainCandleSeriesRef.current = null;
       monthlyGridPrimitivesRef.current = [];
@@ -2730,6 +2867,11 @@ export function AvwapChart() {
           const ichiPrim = new IchimokuCloudPrimitive();
           candleSeries.attachPrimitive(ichiPrim);
           ichimokuPrimitiveRef.current = ichiPrim;
+
+          // Tom Williams VSA Confirmation / Stop Segment Primitive (Candle & HLC)
+          const vsaPrim = new VsaPrimitive();
+          candleSeries.attachPrimitive(vsaPrim);
+          vsaPrimitiveRef.current = vsaPrim;
 
           const closeHoverLine = candleSeries.createPriceLine({
             price: 0,
@@ -4155,37 +4297,16 @@ export function AvwapChart() {
             supertrendDnMarkersRef.current.setMarkers(markers);
           }
 
-          // DD (Distribution Day) & FTD (Follow-Through Day) Markers
+          // DD/FTD & VSA Markers (1D, Candle & HLC)
           if (candleMarkersRef.current) {
-            if (showDdFtd && interval === "1D" && chartData.points) {
-              const ddFtdMarkers: any[] = [];
-              for (const pt of chartData.points) {
-                const time = toChartTime(pt.date);
-                if (!time) continue;
-                if (pt.is_dd) {
-                  ddFtdMarkers.push({
-                    time,
-                    position: "aboveBar",
-                    color: pt.dd_level === "danger" ? "#f43f5e" : "#ef4444",
-                    shape: "arrowDown",
-                    text: "",
-                  });
-                }
-                if (pt.is_ftd) {
-                  ddFtdMarkers.push({
-                    time,
-                    position: "belowBar",
-                    color: pt.ftd_status === "failed" ? "#94a3b8" : "#10b981",
-                    shape: "arrowUp",
-                    text: pt.ftd_status === "failed" ? "FTD(실패)" : "FTD",
-                  });
-                }
-              }
-              ddFtdMarkers.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
-              candleMarkersRef.current.setMarkers(ddFtdMarkers);
-            } else {
-              candleMarkersRef.current.setMarkers([]);
-            }
+            candleMarkersRef.current.setMarkers(buildCombinedCandleMarkers());
+          }
+          if (vsaPrimitiveRef.current) {
+            vsaPrimitiveRef.current.setData(
+              showVsa && interval === "1D" && vsaResult ? vsaResult.segments : [],
+              showVsa && interval === "1D",
+              isLight
+            );
           }
 
           // Anchors
@@ -4473,37 +4594,16 @@ export function AvwapChart() {
         supertrendDnMarkersRef.current.setMarkers(markers);
       }
 
-      // DD (Distribution Day) & FTD (Follow-Through Day) Markers
+      // DD/FTD & VSA Markers + VSA Segments (1D, Candle & HLC)
       if (candleMarkersRef.current) {
-        if (showDdFtd && interval === "1D" && chartData.points) {
-          const ddFtdMarkers: any[] = [];
-          for (const pt of chartData.points) {
-            const time = toChartTime(pt.date);
-            if (!time) continue;
-            if (pt.is_dd) {
-              ddFtdMarkers.push({
-                time,
-                position: "aboveBar",
-                color: pt.dd_level === "danger" ? "#f43f5e" : "#ef4444",
-                shape: "arrowDown",
-                text: "",
-              });
-            }
-            if (pt.is_ftd) {
-              ddFtdMarkers.push({
-                time,
-                position: "belowBar",
-                color: pt.ftd_status === "failed" ? "#94a3b8" : "#10b981",
-                shape: "arrowUp",
-                text: pt.ftd_status === "failed" ? "FTD(실패)" : "FTD",
-              });
-            }
-          }
-          ddFtdMarkers.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
-          candleMarkersRef.current.setMarkers(ddFtdMarkers);
-        } else {
-          candleMarkersRef.current.setMarkers([]);
-        }
+        candleMarkersRef.current.setMarkers(buildCombinedCandleMarkers());
+      }
+      if (vsaPrimitiveRef.current) {
+        vsaPrimitiveRef.current.setData(
+          showVsa && interval === "1D" && vsaResult ? vsaResult.segments : [],
+          showVsa && interval === "1D",
+          isLight
+        );
       }
 
       chartData.anchors?.forEach((anc) => {
@@ -4555,7 +4655,7 @@ export function AvwapChart() {
         }
       }
     }
-  }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showSupertrend, supertrendConfig, showIchimoku, ichimokuResult, ichimokuLines, showDdFtd, showVolume, showVixFix, chartType, interval, enabledAnchors, hiddenMaKeys, chartData, hpResult, supertrendSeries, isKospi, showKhkLine, khkLineData]);
+  }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showSupertrend, supertrendConfig, showIchimoku, ichimokuResult, ichimokuLines, showDdFtd, showVsa, vsaResult, buildCombinedCandleMarkers, showVolume, showVixFix, chartType, interval, enabledAnchors, hiddenMaKeys, chartData, hpResult, supertrendSeries, isKospi, showKhkLine, khkLineData, isLight]);
 
   // Update Drawdown (MDD / 52W / 3Y) series dynamically when ddPeriod changes
   useEffect(() => {
@@ -5558,6 +5658,139 @@ export function AvwapChart() {
           >
             📊 DD/FTD
           </button>
+          {/* Tom Williams VSA Toggle & Config Popover (1D Only, Candle & HLC) */}
+          <div className="relative inline-flex items-center">
+            <button
+              type="button"
+              disabled={interval !== "1D"}
+              onClick={() => {
+                setShowVsa((prev) => {
+                  const next = !prev;
+                  try {
+                    localStorage.setItem("mtt_vsa_enabled", JSON.stringify(next));
+                  } catch {}
+                  return next;
+                });
+              }}
+              className={`px-2.5 py-1 rounded-l-md border font-semibold transition-all ${
+                interval !== "1D"
+                  ? "bg-gray-900 text-gray-600 border-gray-800 cursor-not-allowed opacity-50"
+                  : showVsa
+                  ? "bg-orange-500/20 text-orange-300 border-orange-500/50 shadow-sm"
+                  : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300"
+              }`}
+              title={
+                interval !== "1D"
+                  ? "톰 윌리엄스 VSA는 일봉(1D) 전용 지표입니다"
+                  : "톰 윌리엄스 VSA (노력·결과·확인) ON/OFF (캔들·HLC)"
+              }
+            >
+              🔥 VSA
+            </button>
+            <button
+              type="button"
+              disabled={interval !== "1D"}
+              onClick={() => setShowVsaPopover((p) => !p)}
+              className={`px-1.5 py-1 rounded-r-md border-y border-r text-[10px] transition-all ${
+                interval !== "1D"
+                  ? "bg-gray-900 text-gray-600 border-gray-800 cursor-not-allowed opacity-50"
+                  : showVsa
+                  ? "bg-orange-500/15 text-orange-300 border-orange-500/50 hover:bg-orange-500/30"
+                  : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300"
+              }`}
+              title="VSA 파라미터 설정"
+              aria-label="VSA 파라미터 설정"
+            >
+              ⚙
+            </button>
+            {showVsaPopover && interval === "1D" && (
+              <div className="absolute right-0 top-full mt-1.5 z-50 w-56 rounded-xl border border-gray-700 bg-gray-900/95 p-3 shadow-2xl backdrop-blur-md text-xs space-y-2.5">
+                <div className="flex items-center justify-between border-b border-gray-800 pb-1.5">
+                  <span className="font-bold text-orange-300">톰 윌리엄스 VSA 설정</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowVsaPopover(false)}
+                    className="text-gray-400 hover:text-white text-[11px]"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <label className="flex items-center justify-between gap-2 text-gray-300">
+                  <span>거래량 배수 (노력)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="1.1"
+                    max="5.0"
+                    value={vsaConfig.volMult}
+                    onChange={(e) => {
+                      const val = Math.max(1.1, Number(e.target.value) || 2.0);
+                      setVsaConfig((prev) => {
+                        const next = { ...prev, volMult: val };
+                        try { localStorage.setItem("mtt_vsa_config", JSON.stringify(next)); } catch {}
+                        return next;
+                      });
+                    }}
+                    className="w-16 rounded bg-gray-800 border border-gray-700 px-1.5 py-0.5 text-right text-white font-mono"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 text-gray-300">
+                  <span>캔들폭 배수 (결과)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="1.0"
+                    max="4.0"
+                    value={vsaConfig.rangeMult}
+                    onChange={(e) => {
+                      const val = Math.max(1.0, Number(e.target.value) || 1.5);
+                      setVsaConfig((prev) => {
+                        const next = { ...prev, rangeMult: val };
+                        try { localStorage.setItem("mtt_vsa_config", JSON.stringify(next)); } catch {}
+                        return next;
+                      });
+                    }}
+                    className="w-16 rounded bg-gray-800 border border-gray-700 px-1.5 py-0.5 text-right text-white font-mono"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 text-gray-300">
+                  <span>확인 대기 봉 수</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min="1"
+                    max="15"
+                    value={vsaConfig.confirmBars}
+                    onChange={(e) => {
+                      const val = Math.max(1, Math.min(15, Math.round(Number(e.target.value) || 5)));
+                      setVsaConfig((prev) => {
+                        const next = { ...prev, confirmBars: val };
+                        try { localStorage.setItem("mtt_vsa_config", JSON.stringify(next)); } catch {}
+                        return next;
+                      });
+                    }}
+                    className="w-16 rounded bg-gray-800 border border-gray-700 px-1.5 py-0.5 text-right text-white font-mono"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 text-gray-300 cursor-pointer pt-1 border-t border-gray-800">
+                  <span>공급(S) / 멈춤(SV) 표시</span>
+                  <input
+                    type="checkbox"
+                    checked={vsaConfig.showShort}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setVsaConfig((prev) => {
+                        const next = { ...prev, showShort: checked };
+                        try { localStorage.setItem("mtt_vsa_config", JSON.stringify(next)); } catch {}
+                        return next;
+                      });
+                    }}
+                    className="accent-orange-500 cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
           <div className="h-4 w-px bg-gray-700 mx-1" />
           <button
             onClick={() => toggleAllAnchors(enabledAnchors.size === 0)}
@@ -6148,6 +6381,61 @@ export function AvwapChart() {
                 )}
               </button>
             )}
+            {/* VSA Compact Status Badge (1D, only when active/signal on bar) */}
+            {interval === "1D" && showVsa && vsaResult && activeDisplay.time && (() => {
+              const vs = vsaResult.statsByTime.get(activeDisplay.time);
+              if (!vs) return null;
+              const barSig = vsaResult.signals.find((s) => s.time === activeDisplay.time);
+              if (vs.state === "idle" && !barSig) return null;
+
+              const closePct = Math.round(vs.closePos * 100);
+              const detailTitle = [
+                "톰 윌리엄스 VSA",
+                vs.volRatio !== null ? `거래량(노력) ${vs.volRatio.toFixed(1)}x` : null,
+                vs.rangeRatio !== null ? `캔들폭(결과) ${vs.rangeRatio.toFixed(1)}x` : null,
+                `마감위치 ${closePct}%`,
+                vs.activeConfirmPrice !== null ? `확인선 ${Math.round(vs.activeConfirmPrice).toLocaleString()}` : null,
+                vs.activeStopPrice !== null ? `손절선 ${Math.round(vs.activeStopPrice).toLocaleString()}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+
+              let label = "";
+              let cls = "bg-gray-900/80 text-gray-300 border-gray-600";
+              if (barSig?.kind === "buying_climax") {
+                label = "VSA BC";
+                cls = "bg-rose-950/90 text-rose-200 border-rose-500";
+              } else if (barSig?.kind === "long_stop" || barSig?.kind === "long_exit") {
+                label = barSig.kind === "long_stop" ? "VSA SL" : "VSA EX";
+                cls = "bg-slate-800/90 text-slate-300 border-slate-500";
+              } else if (barSig?.kind === "stopping_volume") {
+                label = "VSA SV";
+                cls = "bg-sky-950/90 text-sky-200 border-sky-500";
+              } else if (vs.state === "in_long") {
+                label = vs.stopDistPct !== null ? `VSA B (${vs.stopDistPct.toFixed(1)}%)` : "VSA B";
+                cls = "bg-emerald-950/90 text-emerald-200 border-emerald-500";
+              } else if (vs.state === "pending_long") {
+                label = "VSA 대기";
+                cls = "bg-orange-950/90 text-orange-200 border-orange-500";
+              } else if (vs.state === "in_short") {
+                label = "VSA S";
+                cls = "bg-purple-950/90 text-purple-200 border-purple-500";
+              } else if (vs.state === "pending_short") {
+                label = "VSA S대기";
+                cls = "bg-purple-950/70 text-purple-300 border-purple-500/70";
+              } else {
+                return null;
+              }
+
+              return (
+                <span
+                  title={detailTitle}
+                  className={`px-1.5 py-0.5 rounded font-bold font-mono text-[10px] sm:text-[11px] border shrink-0 ${cls}`}
+                >
+                  {label}
+                </span>
+              );
+            })()}
             {interval === "1D" && activeDisplay.time && bullishAccelDates.has(activeDisplay.time) && (
               <span
                 title="강세: 21EMA 상승 (ema21[-1] > ema21[-2]), 종가 > 21EMA, 10SMA > 21EMA"

@@ -4,6 +4,7 @@ import {
   IPrimitivePaneView,
   ISeriesApi,
   ISeriesPrimitive,
+  Logical,
   PrimitivePaneViewZOrder,
   SeriesAttachedParameter,
   SeriesType,
@@ -20,6 +21,91 @@ interface CanvasRenderingTarget2D {
 const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 export const FIB_EXTENSION_LEVELS = [1.272, 1.618, 2, 2.618, 3.618, 4.236];
 const FIB_EXTENSION_COLOR = "#f472b6";
+export const MAX_FUTURE_BARS = 120;
+
+function formatUtcDate(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(
+    d.getUTCDate()
+  ).padStart(2, "0")}`;
+}
+
+function inferStepDays(sortedDates: string[]): number {
+  const n = sortedDates.length;
+  if (n < 2) return 1;
+  const diffs: number[] = [];
+  for (let i = Math.max(1, n - 5); i < n; i++) {
+    const prev = parseUtcDateMs(sortedDates[i - 1]);
+    const cur = parseUtcDateMs(sortedDates[i]);
+    if (prev !== null && cur !== null && cur > prev) {
+      diffs.push((cur - prev) / 86_400_000);
+    }
+  }
+  if (diffs.length === 0) return 1;
+  diffs.sort((a, b) => a - b);
+  return diffs[Math.floor(diffs.length / 2)];
+}
+
+function addFutureBars(lastDateStr: string, offset: number, sortedDates: string[]): string {
+  if (offset <= 0) return lastDateStr;
+  const lastMs = parseUtcDateMs(lastDateStr);
+  if (lastMs === null) return lastDateStr;
+  const stepDays = inferStepDays(sortedDates);
+  if (stepDays <= 3) {
+    let cur = lastMs;
+    let rem = offset;
+    while (rem > 0) {
+      cur += 86_400_000;
+      const dow = new Date(cur).getUTCDay();
+      if (dow !== 0 && dow !== 6) rem--;
+    }
+    return formatUtcDate(cur);
+  }
+  return formatUtcDate(lastMs + Math.round(stepDays) * offset * 86_400_000);
+}
+
+function countFutureBars(lastDateStr: string, targetDateStr: string, sortedDates: string[]): number {
+  const lastMs = parseUtcDateMs(lastDateStr);
+  const targetMs = parseUtcDateMs(targetDateStr);
+  if (lastMs === null || targetMs === null || targetMs <= lastMs) return 0;
+  const stepDays = inferStepDays(sortedDates);
+  if (stepDays <= 3) {
+    let cur = lastMs;
+    let count = 0;
+    while (cur < targetMs && count < MAX_FUTURE_BARS) {
+      cur += 86_400_000;
+      const dow = new Date(cur).getUTCDay();
+      if (dow !== 0 && dow !== 6) count++;
+    }
+    return count;
+  }
+  const unitMs = Math.max(1, Math.round(stepDays)) * 86_400_000;
+  return Math.min(MAX_FUTURE_BARS, Math.max(1, Math.round((targetMs - lastMs) / unitMs)));
+}
+
+/**
+ * Resolve a YYYY-MM-DD date to its logical index, supporting future dates
+ * beyond the last bar (returning indices > sortedDates.length - 1).
+ */
+export function resolveLogicalIndex(dateStr: string, sortedDates: string[]): number {
+  if (sortedDates.length === 0) return -1;
+  const lastIdx = sortedDates.length - 1;
+  if (dateStr > sortedDates[lastIdx]) {
+    return lastIdx + countFutureBars(sortedDates[lastIdx], dateStr, sortedDates);
+  }
+  return resolveDateIndex(dateStr, sortedDates);
+}
+
+/**
+ * Convert a logical index (including future indices past the last bar) to YYYY-MM-DD.
+ */
+export function logicalIndexToDate(index: number, sortedDates: string[]): string {
+  if (sortedDates.length === 0) return "";
+  const clamped = Math.max(0, Math.round(index));
+  const lastIdx = sortedDates.length - 1;
+  if (clamped <= lastIdx) return sortedDates[clamped];
+  return addFutureBars(sortedDates[lastIdx], Math.min(MAX_FUTURE_BARS, clamped - lastIdx), sortedDates);
+}
 
 /**
  * Resolve a YYYY-MM-DD date to its index in sortedDates, snapping to the nearest
@@ -56,8 +142,14 @@ function toXY(
   pt: { time: string; price: number },
   sortedDates: string[]
 ): { x: number; y: number } | null {
-  const mappedDate = resolveDateForTimeScale(pt.time, sortedDates);
-  const x = chart.timeScale().timeToCoordinate(mappedDate as unknown as Time);
+  const idx = resolveLogicalIndex(pt.time, sortedDates);
+  if (idx < 0) return null;
+  let x: number | null = null;
+  if (idx < sortedDates.length) {
+    x = chart.timeScale().timeToCoordinate(sortedDates[idx] as unknown as Time);
+  } else if (typeof chart.timeScale().logicalToCoordinate === "function") {
+    x = chart.timeScale().logicalToCoordinate(idx as unknown as Logical);
+  }
   const y = series.priceToCoordinate(pt.price);
   if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) return null;
   return { x, y };
@@ -357,10 +449,14 @@ export function computeDraggedPoints(
     const entry = origPoints[0].price;
     const stop = origPoints[1].price;
     const target = origPoints[2].price;
+    const maxFutureIdx = maxIdx + MAX_FUTURE_BARS;
     if (handleIndex === 0) {
-      // Stretch box width horizontally
-      const clampedIdx = Math.max(0, Math.min(maxIdx, Math.round(curLogical)));
-      const endTime = sortedDates[clampedIdx];
+      // Stretch box width horizontally (allowed into future whitespace past last bar)
+      const clampedIdx = Math.max(
+        origPoints[0].logicalIndex + 1,
+        Math.min(maxFutureIdx, Math.round(curLogical))
+      );
+      const endTime = logicalIndexToDate(clampedIdx, sortedDates);
       return [
         { time: origPoints[0].time, price: entry },
         { time: endTime, price: stop },
@@ -390,7 +486,7 @@ export function computeDraggedPoints(
         { time: origPoints[2].time, price: newTarget },
       ];
     }
-    // Whole-position drag
+    // Whole-position drag (allowed into future whitespace past last bar)
     const rawDeltaIdx = Math.round(curLogical) - Math.round(startLogical);
     let minOrig = Infinity;
     let maxOrig = -Infinity;
@@ -398,13 +494,16 @@ export function computeDraggedPoints(
       if (p.logicalIndex < minOrig) minOrig = p.logicalIndex;
       if (p.logicalIndex > maxOrig) maxOrig = p.logicalIndex;
     }
-    const clampedDelta = Math.max(-minOrig, Math.min(maxIdx - maxOrig, rawDeltaIdx));
+    const clampedDelta = Math.max(-minOrig, Math.min(maxFutureIdx - maxOrig, rawDeltaIdx));
     const next: ChartDrawingPoint[] = [];
     for (const p of origPoints) {
       const newPrice = coordToPrice(p.y + deltaY);
       if (newPrice === null || !Number.isFinite(newPrice)) return null;
-      const nextIdx = Math.max(0, Math.min(maxIdx, p.logicalIndex + clampedDelta));
-      next.push({ time: sortedDates[nextIdx], price: Math.max(1, Math.round(newPrice)) });
+      const nextIdx = Math.max(0, Math.min(maxFutureIdx, p.logicalIndex + clampedDelta));
+      next.push({
+        time: logicalIndexToDate(nextIdx, sortedDates),
+        price: Math.max(1, Math.round(newPrice)),
+      });
     }
     return next;
   }

@@ -5,7 +5,9 @@ import {
   computeDraggedPoints,
   computeMeasureMetrics,
   hitTestDrawingDetail,
+  logicalIndexToDate,
   resolveDateIndex,
+  resolveLogicalIndex,
   type DragPointSnapshot,
 } from "../drawingPrimitive";
 
@@ -31,6 +33,7 @@ function makeMockChartAndSeries(paneWidth = 1000) {
         const idx = DATES.indexOf(String(t));
         return idx >= 0 ? idx * 100 : null;
       },
+      logicalToCoordinate: (l: number) => l * 100,
     }),
   } as unknown as IChartApi;
 
@@ -234,5 +237,46 @@ describe("drawingPrimitive hit-testing & drag math", () => {
       { time: "2026-01-02", price: 200 },
       { time: "2026-01-08", price: 600 },
     ]);
+  });
+
+  it("allows long_pos whole-box drag, width stretch, and hit-testing past the last bar", () => {
+    const coordToPrice = (y: number) => 1000 - y;
+    // Last bar is index 9 ("2026-01-10"). Box starts at idx 7, ends at idx 9.
+    const lpOrig: DragPointSnapshot[] = [
+      { time: "2026-01-08", price: 500, logicalIndex: 7, y: 500 },
+      { time: "2026-01-10", price: 450, logicalIndex: 9, y: 550 },
+      { time: "2026-01-10", price: 650, logicalIndex: 9, y: 350 },
+    ];
+
+    // Drag whole box +5 bars to the right -> indices 12 and 14 (both past last bar idx 9)
+    const movedFuture = computeDraggedPoints("long_pos", lpOrig, null, 8, 500, 13, 500, DATES, coordToPrice);
+    expect(movedFuture).not.toBeNull();
+    expect(resolveLogicalIndex(movedFuture![0].time, DATES)).toBe(12);
+    expect(resolveLogicalIndex(movedFuture![1].time, DATES)).toBe(14);
+    expect(resolveLogicalIndex(movedFuture![2].time, DATES)).toBe(14);
+
+    // Stretch width handle (0) past the last bar to logical index 15
+    const stretched = computeDraggedPoints("long_pos", lpOrig, 0, 9, 500, 15, 500, DATES, coordToPrice);
+    expect(stretched).not.toBeNull();
+    expect(stretched![0].time).toBe("2026-01-08");
+    expect(resolveLogicalIndex(stretched![1].time, DATES)).toBe(15);
+    expect(logicalIndexToDate(15, DATES)).toBe(stretched![1].time);
+
+    // Hit-test the future-positioned long_pos via logicalToCoordinate (x=1200..1400)
+    const { chart, series } = makeMockChartAndSeries(2000);
+    const futureBox = makeDrawing({
+      id: "lp-future",
+      drawing_type: "long_pos",
+      points: movedFuture!,
+    });
+    expect(hitTestDrawingDetail(1300, 480, [futureBox], chart, series, DATES)).toEqual({
+      drawingId: "lp-future",
+      handleIndex: null,
+    });
+    // Width handle on right edge (x=1400, y=500)
+    expect(hitTestDrawingDetail(1400, 500, [futureBox], chart, series, DATES)).toEqual({
+      drawingId: "lp-future",
+      handleIndex: 0,
+    });
   });
 });

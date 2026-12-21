@@ -22,11 +22,14 @@ import type {
 } from "@/lib/api";
 import {
   ChartDrawingPrimitive,
+  MAX_FUTURE_BARS,
   computeDraggedPoints,
   hitTestDrawing,
   hitTestDrawingDetail,
+  logicalIndexToDate,
   resolveDateForTimeScale,
   resolveDateIndex,
+  resolveLogicalIndex,
   type DragPointSnapshot,
 } from "@/lib/drawingPrimitive";
 import { calculateEma } from "@/lib/ema";
@@ -461,7 +464,7 @@ export function KojiroChart({
           visible: isLast,
           borderColor,
           timeVisible: false,
-          rightOffset: 6,
+          rightOffset: 25,
           barSpacing: isMobile ? 5 : 7,
         },
       });
@@ -659,7 +662,7 @@ export function KojiroChart({
           const dates = sortedDatesRef.current;
           const origPoints: DragPointSnapshot[] = [];
           for (const pt of targetDrawing.points) {
-            const logicalIndex = resolveDateIndex(pt.time, dates);
+            const logicalIndex = resolveLogicalIndex(pt.time, dates);
             const y = priceSeries.priceToCoordinate(pt.price);
             if (logicalIndex < 0 || y === null || !Number.isFinite(y)) return;
             origPoints.push({ time: pt.time, price: pt.price, logicalIndex, y });
@@ -768,19 +771,32 @@ export function KojiroChart({
 
         if (typeof (chart as any).subscribeClick === "function") {
           chart.subscribeClick((param) => {
-            if (!param.time) return;
-            const clickedDate =
+            const dates = sortedDatesRef.current;
+            let clickedDate: string | null =
               typeof param.time === "string"
                 ? param.time
-                : typeof param.time === "object" && "year" in param.time
+                : param.time && typeof param.time === "object" && "year" in param.time
                 ? `${(param.time as any).year}-${String((param.time as any).month).padStart(2, "0")}-${String(
                     (param.time as any).day
                   ).padStart(2, "0")}`
                 : null;
-            if (!clickedDate) return;
 
             const tool = activeDrawingToolRef.current;
-            if (tool && param.point && typeof (priceSeries as any).coordinateToPrice === "function") {
+            if (
+              !clickedDate &&
+              tool === "long_pos" &&
+              param.point &&
+              dates.length > 0 &&
+              typeof chart.timeScale().coordinateToLogical === "function"
+            ) {
+              const logical = chart.timeScale().coordinateToLogical(param.point.x);
+              if (logical !== null && Number.isFinite(logical)) {
+                const targetIdx = Math.max(0, Math.min(dates.length - 1 + MAX_FUTURE_BARS, Math.round(logical)));
+                clickedDate = logicalIndexToDate(targetIdx, dates);
+              }
+            }
+
+            if (tool && clickedDate && param.point && typeof (priceSeries as any).coordinateToPrice === "function") {
               const price = (priceSeries as any).coordinateToPrice(param.point.y);
               if (price !== null && Number.isFinite(price)) {
                 let nextPts: ChartDrawingPoint[];
@@ -795,10 +811,9 @@ export function KojiroChart({
                   const atr = latestAtr10Ref.current ?? Math.max(1, entryPrice * 0.03);
                   const stopPrice = Math.max(1, Math.min(entryPrice - 1, Math.round(entryPrice - 3 * atr)));
                   const targetPrice = Math.round(entryPrice + 3 * (entryPrice - stopPrice));
-                  const dates = sortedDatesRef.current;
-                  const startIdx = resolveDateIndex(clickedDate, dates);
-                  const endIdx = Math.min(dates.length - 1, Math.max(startIdx, startIdx + 15));
-                  const endDate = dates[endIdx] ?? clickedDate;
+                  const startIdx = resolveLogicalIndex(clickedDate, dates);
+                  const endIdx = Math.min(dates.length - 1 + MAX_FUTURE_BARS, Math.max(startIdx + 1, startIdx + 15));
+                  const endDate = logicalIndexToDate(endIdx, dates) || clickedDate;
                   nextPts = [
                     { time: clickedDate, price: entryPrice },
                     { time: endDate, price: stopPrice },

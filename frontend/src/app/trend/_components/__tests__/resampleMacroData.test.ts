@@ -88,5 +88,19 @@ describe("resampleMacroData & getWeekKey", () => {
       expect(monthly[2].sp500).toBe(5120);
       expect(monthly[2].unrate).toBe(4.0);
     });
+
+    it("preserves last non-null indicator values when week/month ends with a sparse weekend row", () => {
+      const withSunday: FakePoint[] = [
+        { date: "2026-12-18", time: "2026-12-18", sp500: 7301, nasdaq100: 27826, high_yield: 3.65, brent: 72 },
+        { date: "2026-12-20", time: "2026-12-20", brent: 73 },
+      ];
+      const weekly = resampleMacroData(withSunday, "weekly");
+      expect(weekly).toHaveLength(1);
+      expect(weekly[0].date).toBe("2026-12-20");
+      expect(weekly[0].sp500).toBe(7301);
+      expect(weekly[0].nasdaq100).toBe(27826);
+      expect(weekly[0].high_yield).toBe(3.65);
+      expect(weekly[0].brent).toBe(73);
+    });
   });
 });

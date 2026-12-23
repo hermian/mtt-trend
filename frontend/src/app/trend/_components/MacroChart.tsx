@@ -454,15 +454,15 @@ export function resampleMacroData(points: FakePoint[], timeframe: Timeframe): Fa
 
   for (const p of points) {
     const key = timeframe === "weekly" ? getWeekKey(p.date) : p.date.slice(0, 7);
-    if (currentKey === null) {
-      currentKey = key;
-      lastPoint = p;
-    } else if (key === currentKey) {
-      lastPoint = p;
-    } else {
+    if (key !== currentKey) {
       if (lastPoint) resampled.push(lastPoint);
       currentKey = key;
-      lastPoint = p;
+      lastPoint = { ...p };
+    } else if (lastPoint) {
+      const target = lastPoint as unknown as Record<string, unknown>;
+      for (const [k, v] of Object.entries(p)) {
+        if (v != null) target[k] = v;
+      }
     }
   }
   if (lastPoint) {

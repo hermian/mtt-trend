@@ -340,7 +340,7 @@ export function AvwapChart() {
   const [showHvwap, setShowHvwap] = useState(false);
   const [showLvwap, setShowLvwap] = useState(true);
   const [showBbUpper, setShowBbUpper] = useState(false);
-  const [showHp, setShowHp] = useState(true);
+  const [showHp, setShowHp] = useState(false);
   const [showAmount, setShowAmount] = useState(false);
   const [showRsi, setShowRsi] = useState<boolean>(() => {
     if (typeof window !== "undefined") {

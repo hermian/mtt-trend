@@ -20,6 +20,9 @@ import {
   createSeriesMarkers,
 } from "lightweight-charts";
 import { useAvwapChart, useAvwapDrawings, useStockSearch } from "@/hooks/useAvwapChart";
+import { useMacroData } from "@/hooks/useMacroData";
+import { INDICATORS as MACRO_INDICATORS, type IndicatorDef as MacroIndicatorDef } from "./MacroChart";
+import { alignMacroSeries, formatMacroAxisValue, type MacroTimePoint } from "./_lib/macroOverlay";
 import { useDebounce, useDebouncedCallback } from "@/hooks/useDebounce";
 import {
   api,
@@ -412,6 +415,36 @@ export function AvwapChart() {
     }
     return true;
   });
+  const [selectedMacroIds, setSelectedMacroIds] = useState<string[]>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_avwap_macro_ids");
+        if (saved !== null) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === "string");
+        }
+      } catch {}
+    }
+    return [];
+  });
+  const [isMacroMenuOpen, setIsMacroMenuOpen] = useState(false);
+  const toggleMacroId = useCallback((id: string) => {
+    setSelectedMacroIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      try {
+        localStorage.setItem("mtt_avwap_macro_ids", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+  const selectedMacroDefs = useMemo<MacroIndicatorDef[]>(
+    () =>
+      selectedMacroIds
+        .map((id) => MACRO_INDICATORS.find((ind) => ind.id === id))
+        .filter((x): x is MacroIndicatorDef => x !== undefined),
+    [selectedMacroIds],
+  );
+  const showMacro = selectedMacroDefs.length > 0;
   const isKospi = market === "kospi" && !symbol;
   const [showKhkLine, setShowKhkLine] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
@@ -1174,6 +1207,24 @@ export function AvwapChart() {
   }, [chartData?.points]);
   const latestAtr10Ref = useRef<number | null>(null);
   latestAtr10Ref.current = latestAtr10 ?? latestAtrMInfo?.atr14 ?? null;
+
+  const macroStartDate = useMemo(() => {
+    const first = chartData?.points?.[0]?.date;
+    return first ? (toChartTime(first) || first) : undefined;
+  }, [chartData?.points]);
+  const { data: macroData } = useMacroData(macroStartDate, undefined, showMacro);
+  const macroAlignedMap = useMemo(() => {
+    const map = new Map<string, MacroTimePoint[]>();
+    if (!showMacro || !chartData?.points?.length || !macroData?.data?.length) return map;
+    const avwapDates = chartData.points
+      .map((p) => toChartTime(p.date))
+      .filter((d): d is string => d !== null);
+    const sortedMacro = [...macroData.data].sort((a, b) => (a.date > b.date ? 1 : -1));
+    selectedMacroDefs.forEach((ind) => {
+      map.set(ind.id, alignMacroSeries(avwapDates, sortedMacro, ind.id));
+    });
+    return map;
+  }, [showMacro, chartData?.points, macroData?.data, selectedMacroDefs]);
 
   // ADX (14) & PDI / MDI calculation
   const adxResult = useMemo<AdxResult | null>(() => {
@@ -2494,6 +2545,9 @@ export function AvwapChart() {
           : []),
         ...(showAdx
           ? [{ id: "adx", name: "ADX & DMI (ADX / +DI / -DI)", height: 110 }]
+          : []),
+        ...(showMacro
+          ? [{ id: "macro", name: "Macro (macro.db)", height: 140 }]
           : []),
       ];
 
@@ -3988,6 +4042,44 @@ export function AvwapChart() {
           crosshairPriceLinesRef.current.set("adx_mdi", mdiHoverLine);
         }
 
+        // 9. Panel: Macro (macro.db C-only LineSeries)
+        else if (panel.id === "macro") {
+          const groupScaleMap = new Map<string, string>();
+          selectedMacroDefs.forEach((ind, i) => {
+            let scaleId = "right";
+            if (ind.scaleGroup) {
+              if (!groupScaleMap.has(ind.scaleGroup)) {
+                groupScaleMap.set(ind.scaleGroup, i === 0 ? "right" : `macro_${ind.scaleGroup}`);
+              }
+              scaleId = groupScaleMap.get(ind.scaleGroup)!;
+            } else {
+              scaleId = i === 0 ? "right" : `macro_${ind.id}`;
+            }
+
+            const s = chart.addSeries(LineSeries, {
+              color: ind.color,
+              lineWidth: 2,
+              priceScaleId: scaleId,
+              priceFormat: {
+                type: "custom",
+                formatter: (v: number) => formatMacroAxisValue(ind, v),
+              },
+              priceLineVisible: false,
+              lastValueVisible: true,
+            });
+            if (scaleId !== "right") {
+              try {
+                chart.priceScale(scaleId).applyOptions({
+                  visible: false,
+                  autoScale: true,
+                  scaleMargins: { top: 0.1, bottom: 0.1 },
+                });
+              } catch {}
+            }
+            activeSeries.push(s);
+          });
+        }
+
         seriesRef.current.set(panel.id, activeSeries);
 
         // Monthly vertical separator lines on 1D chart
@@ -4526,6 +4618,16 @@ export function AvwapChart() {
           }
         }
 
+        // 9. Macro (macro.db C-only LineSeries)
+        if (showMacro) {
+          const macroSeriesList = seriesRef.current.get("macro") || [];
+          selectedMacroDefs.forEach((ind, i) => {
+            const s = macroSeriesList[i];
+            if (!s) return;
+            s.setData(macroAlignedMap.get(ind.id) || []);
+          });
+        }
+
         // Initial visible range (respect custom chartStartDate if set; mobile shows fewer bars to preserve IBD-style bar spacing)
         const firstChart = chartsRef.current.values().next().value;
         if (firstChart) {
@@ -4560,7 +4662,7 @@ export function AvwapChart() {
       cleanup();
     if (isKojiroMode) return;
     };
-  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, isAssetSymbol, showMansfield, mansfieldResult, showVolume, showVixFix, showAmount, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult, isKojiroMode]);
+  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, isAssetSymbol, showMansfield, mansfieldResult, showVolume, showVixFix, showAmount, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult, showMacro, selectedMacroDefs, macroAlignedMap, isKojiroMode]);
 
   // Update dynamic visibility of optional lines without rebuilding charts
   useEffect(() => {
@@ -5547,6 +5649,79 @@ export function AvwapChart() {
           >
             ADX
           </button>
+          {/* Macro (macro.db) Line Panel Toggle & Picker */}
+          <div className="relative inline-flex items-center">
+            <button
+              type="button"
+              onClick={() => setIsMacroMenuOpen((v) => !v)}
+              className={`px-2.5 py-1 rounded-md border font-semibold transition-all ${
+                showMacro
+                  ? "bg-rose-500/20 text-rose-400 border-rose-500/40 shadow-sm"
+                  : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300"
+              }`}
+              title="macro.db 지표(HY Spread, VIX, 금리 등)를 하단 라인 패널로 추가"
+            >
+              매크로{showMacro ? ` (${selectedMacroDefs.length})` : ""}
+            </button>
+            {isMacroMenuOpen && (
+              <div className={`absolute top-full left-0 mt-1 z-50 w-64 rounded-lg border shadow-xl p-2 ${
+                isLight ? "bg-white border-gray-300 text-gray-800" : "bg-gray-900 border-gray-700 text-gray-200"
+              }`}>
+                <div className="flex items-center justify-between mb-1.5 pb-1 border-b border-gray-700/50">
+                  <span className="text-[11px] font-bold">macro.db 라인 지표</span>
+                  <div className="flex items-center gap-1.5">
+                    {showMacro && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMacroIds([]);
+                          try {
+                            localStorage.setItem("mtt_avwap_macro_ids", "[]");
+                          } catch {}
+                        }}
+                        className="text-[10px] text-gray-400 hover:text-red-400"
+                      >
+                        초기화
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsMacroMenuOpen(false)}
+                      className="text-[11px] text-gray-400 hover:text-white px-1"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-64 overflow-y-auto flex flex-wrap gap-1">
+                  {[
+                    ...MACRO_INDICATORS.filter((i) => i.id === "high_yield"),
+                    ...MACRO_INDICATORS.filter((i) => i.id !== "high_yield"),
+                  ].map((ind) => {
+                    const active = selectedMacroIds.includes(ind.id);
+                    return (
+                      <button
+                        key={ind.id}
+                        type="button"
+                        onClick={() => toggleMacroId(ind.id)}
+                        title={ind.desc || ind.label}
+                        style={{
+                          borderColor: active ? ind.color : undefined,
+                          color: active ? ind.color : undefined,
+                          backgroundColor: active ? `${ind.color}20` : undefined,
+                        }}
+                        className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold transition-all ${
+                          active ? "" : isLight ? "border-gray-300 text-gray-600 hover:bg-gray-100" : "border-gray-700 text-gray-400 hover:text-gray-200"
+                        }`}
+                      >
+                        {ind.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
           {/* Supertrend Toggle & Settings Popover */}
           <div className="relative inline-flex items-center">
             <button
@@ -7430,7 +7605,7 @@ export function AvwapChart() {
 
           {/* Panel 8: ADX & DMI (ADX / +DI / -DI) */}
           {showAdx && (
-            <div className={`w-full shrink-0 relative ${panelBgClass}`}>
+            <div className={`w-full shrink-0 relative ${panelBgClass} ${showMacro ? `border-b ${panelBorderClass}` : ""}`}>
               <button
                 type="button"
                 onClick={() => togglePanelBadge("adx")}
@@ -7448,6 +7623,39 @@ export function AvwapChart() {
                 <span className="text-[9px] opacity-60">{expandedPanels.adx ? "▾" : "▸"}</span>
               </button>
               <div data-chart-id="adx" className="w-full" />
+            </div>
+          )}
+
+          {/* Panel 9: Macro (macro.db C-only LineSeries) */}
+          {showMacro && (
+            <div className={`w-full shrink-0 relative ${panelBgClass}`}>
+              <div
+                className={`absolute top-1.5 left-3 z-10 flex flex-wrap items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/70 border-gray-800 text-gray-300"
+                }`}
+              >
+                {selectedMacroDefs.map((ind) => {
+                  const pts = macroAlignedMap.get(ind.id);
+                  const latest = pts && pts.length > 0 ? pts[pts.length - 1].value : undefined;
+                  return (
+                    <button
+                      key={ind.id}
+                      type="button"
+                      onClick={() => toggleMacroId(ind.id)}
+                      title={`${ind.label} 제거`}
+                      style={{ color: ind.color }}
+                      className="inline-flex items-center gap-1 hover:opacity-80 cursor-pointer"
+                    >
+                      <span>{ind.label}</span>
+                      {latest !== undefined && (
+                        <span className="font-mono text-[10px]">{ind.raw(latest)}</span>
+                      )}
+                      <span className="text-[9px] opacity-60">✕</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div data-chart-id="macro" className="w-full" />
             </div>
           )}
         </div>

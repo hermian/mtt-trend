@@ -123,7 +123,7 @@ interface MacroChartProps {
 }
 
 /** 선택 가능한 매크로 지표 정의 */
-interface IndicatorDef {
+export interface IndicatorDef {
   id: keyof Omit<MacroDataPoint, "date">;
   label: string;
   color: string;
@@ -139,7 +139,7 @@ interface IndicatorDef {
   scaleGroup?: string;
 }
 
-const INDICATORS: IndicatorDef[] = [
+export const INDICATORS: IndicatorDef[] = [
   { id: "sp500", label: "S&P 500", color: "#38bdf8", area: true, raw: (v) => `SPX ${v.toFixed(0)}`, desc: "미국 대형주 500개 대표 지수" },
   { id: "nasdaq100", label: "NDX", color: "#22d3ee", raw: (v) => `NDX ${v.toFixed(0)}`, desc: "나스닥 100 지수 (기술주·혁신성장 중심)" },
   { id: "dow30", label: "Dow", color: "#60a5fa", raw: (v) => `DOW ${v.toFixed(0)}`, desc: "다우존스 30 산업평균지수 (우량 블루칩)" },

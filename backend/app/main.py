@@ -363,12 +363,115 @@ def list_dates(
 # ---------------------------------------------------------------------------
 # /api/super-stocks/html & /api/super-stocks/refresh
 # ---------------------------------------------------------------------------
+import json
+import os
 import subprocess
+import tempfile
 import threading
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
 _super_stocks_refresh_lock = threading.Lock()
+_super_stocks_memo_lock = threading.Lock()
+_SUPER_STOCKS_MEMOS_PATH = Path.home() / ".cache" / "db" / "super_stocks_memos.json"
+
+
+class SuperStockMemoPayload(BaseModel):
+    key: str
+    memo: str = ""
+
+
+def _read_super_stocks_memos() -> dict[str, str]:
+    if not _SUPER_STOCKS_MEMOS_PATH.is_file():
+        return {}
+    try:
+        data = json.loads(_SUPER_STOCKS_MEMOS_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+@app.get("/api/super-stocks/memos", tags=["super-stocks"])
+def get_super_stocks_memos():
+    """Return all saved memos keyed by 'CODE|YYYY-MM-DD'."""
+    with _super_stocks_memo_lock:
+        return _read_super_stocks_memos()
+
+
+@app.put("/api/super-stocks/memos", tags=["super-stocks"])
+def save_super_stocks_memo(payload: SuperStockMemoPayload):
+    """Save or delete a single row memo atomically."""
+    key = payload.key.strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="key is required")
+    with _super_stocks_memo_lock:
+        memos = _read_super_stocks_memos()
+        if payload.memo.strip():
+            memos[key] = payload.memo
+        else:
+            memos.pop(key, None)
+        _SUPER_STOCKS_MEMOS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(dir=str(_SUPER_STOCKS_MEMOS_PATH.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(memos, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, _SUPER_STOCKS_MEMOS_PATH)
+        except Exception:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
+    return {"status": "ok"}
+
+
+_SUPER_STOCKS_EXCLUDED_PATH = Path.home() / ".cache" / "db" / "super_stocks_excluded.json"
+
+
+class SuperStockExcludedPayload(BaseModel):
+    key: str
+    excluded: bool
+
+
+def _read_super_stocks_excluded() -> list[str]:
+    if not _SUPER_STOCKS_EXCLUDED_PATH.is_file():
+        return []
+    try:
+        data = json.loads(_SUPER_STOCKS_EXCLUDED_PATH.read_text(encoding="utf-8"))
+        return [str(x) for x in data] if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+@app.get("/api/super-stocks/excluded", tags=["super-stocks"])
+def get_super_stocks_excluded():
+    """Return excluded row keys ['CODE|YYYY-MM-DD', ...]."""
+    with _super_stocks_memo_lock:
+        return _read_super_stocks_excluded()
+
+
+@app.put("/api/super-stocks/excluded", tags=["super-stocks"])
+def save_super_stocks_excluded(payload: SuperStockExcludedPayload):
+    """Add or remove a row key in the excluded list atomically."""
+    key = payload.key.strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="key is required")
+    with _super_stocks_memo_lock:
+        excluded = set(_read_super_stocks_excluded())
+        if payload.excluded:
+            excluded.add(key)
+        else:
+            excluded.discard(key)
+        _SUPER_STOCKS_EXCLUDED_PATH.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(dir=str(_SUPER_STOCKS_EXCLUDED_PATH.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(sorted(excluded), f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, _SUPER_STOCKS_EXCLUDED_PATH)
+        except Exception:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
+    return {"status": "ok"}
 
 
 @app.get("/api/super-stocks/html", tags=["super-stocks"])

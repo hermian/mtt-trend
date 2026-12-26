@@ -361,10 +361,14 @@ def list_dates(
 
 
 # ---------------------------------------------------------------------------
-# /api/super-stocks/html
+# /api/super-stocks/html & /api/super-stocks/refresh
 # ---------------------------------------------------------------------------
+import subprocess
+import threading
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
+
+_super_stocks_refresh_lock = threading.Lock()
 
 
 @app.get("/api/super-stocks/html", tags=["super-stocks"])
@@ -374,6 +378,31 @@ def get_super_stocks_html():
     if not html_path.is_file():
         raise HTTPException(status_code=404, detail=f"super_stocks.html not found: {html_path}")
     return FileResponse(html_path, media_type="text/html; charset=utf-8")
+
+
+@app.post("/api/super-stocks/refresh", tags=["super-stocks"])
+def refresh_super_stocks():
+    """Re-run imarcap super_stocks_pl job on demand to regenerate HTML/Parquet/CSV."""
+    if not _super_stocks_refresh_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="이미 갱신 작업이 실행 중입니다.")
+    try:
+        imarcap_python = Path("/Users/hosung/workspace/git/marcap/imarcap/.venv/bin/python")
+        if not imarcap_python.is_file():
+            raise HTTPException(status_code=500, detail=f"imarcap python not found: {imarcap_python}")
+        result = subprocess.run(
+            [str(imarcap_python), "-m", "imarcap.jobs.super_stocks_pl"],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        if result.returncode != 0:
+            err = (result.stderr or result.stdout or "").strip()[-500:]
+            raise HTTPException(status_code=500, detail=f"super_stocks_pl 실패 (exit {result.returncode}): {err}")
+        return {"status": "ok"}
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=504, detail="super_stocks_pl 실행 시간 초과 (300초)")
+    finally:
+        _super_stocks_refresh_lock.release()
 
 
 # ---------------------------------------------------------------------------

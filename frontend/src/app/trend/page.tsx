@@ -206,6 +206,8 @@ function TrendPageContent() {
       ? "stockbee_mm"
       : rawTab === "top30"
       ? "top30"
+      : rawTab === "super_stocks"
+      ? "super_stocks"
       : (rawTab === "trend_up_breadth" || rawTab === "market_breadth")
       ? "trend_up_breadth"
       : "overview";
@@ -256,7 +258,7 @@ function TrendPageContent() {
       {/* --- Main Content Area --- */}
       <main className="flex-1 flex flex-col overflow-hidden">
         {/* Header Bar - 차트 및 독립 탭일 때는 숨김 처리하여 공간 확보 */}
-        {activeTab !== "chart" && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "returns" && activeTab !== "above_ma" && activeTab !== "macro" && activeTab !== "wics_ranking" && activeTab !== "weekly_top20" && activeTab !== "wics_index" && activeTab !== "stock_returns" && activeTab !== "market_flow" && activeTab !== "foreign_flow" && activeTab !== "stockbee_mm" && activeTab !== "top30" && activeTab !== "trend_up_breadth" && (
+        {activeTab !== "chart" && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "returns" && activeTab !== "above_ma" && activeTab !== "macro" && activeTab !== "wics_ranking" && activeTab !== "weekly_top20" && activeTab !== "wics_index" && activeTab !== "stock_returns" && activeTab !== "market_flow" && activeTab !== "foreign_flow" && activeTab !== "stockbee_mm" && activeTab !== "top30" && activeTab !== "super_stocks" && activeTab !== "trend_up_breadth" && (
           <header className="h-16 bg-gray-900/50 border-b border-gray-800 flex items-center justify-between px-6 backdrop-blur-md sticky top-0 z-30">
             <div className="flex items-center gap-4">
               <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-widest flex items-center gap-3">
@@ -314,8 +316,8 @@ function TrendPageContent() {
         )}
 
         {/* Scrollable Content - 차트 탭일 때는 내부에서 스크롤을 제어하므로 overflow-hidden 및 패딩 제거 */}
-        <div className={`flex-1 ${activeTab === "chart" || activeTab === "avwap" || activeTab === "avwap_sugeub" || activeTab === "kospi_weather" || activeTab === "wics_ranking" || activeTab === "weekly_top20" || activeTab === "wics_index" || activeTab === "stock_returns" || activeTab === "stockbee_mm" || activeTab === "top30" ? "overflow-hidden pr-[20px] md:pr-0" : "overflow-y-auto p-3 md:p-6 space-y-4 md:space-y-6"} custom-scrollbar`}>
-          {!selectedDate && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "wics_ranking" && activeTab !== "weekly_top20" && activeTab !== "wics_index" && activeTab !== "stock_returns" && activeTab !== "market_flow" && activeTab !== "above_ma" && activeTab !== "foreign_flow" && activeTab !== "macro" && activeTab !== "stockbee_mm" && activeTab !== "kospi_weather" && activeTab !== "top30" && activeTab !== "trend_up_breadth" ? (
+        <div className={`flex-1 ${activeTab === "chart" || activeTab === "avwap" || activeTab === "avwap_sugeub" || activeTab === "kospi_weather" || activeTab === "wics_ranking" || activeTab === "weekly_top20" || activeTab === "wics_index" || activeTab === "stock_returns" || activeTab === "stockbee_mm" || activeTab === "top30" || activeTab === "super_stocks" ? "overflow-hidden pr-[20px] md:pr-0" : "overflow-y-auto p-3 md:p-6 space-y-4 md:space-y-6"} custom-scrollbar`}>
+          {!selectedDate && activeTab !== "avwap" && activeTab !== "avwap_sugeub" && activeTab !== "wics_ranking" && activeTab !== "weekly_top20" && activeTab !== "wics_index" && activeTab !== "stock_returns" && activeTab !== "market_flow" && activeTab !== "above_ma" && activeTab !== "foreign_flow" && activeTab !== "macro" && activeTab !== "stockbee_mm" && activeTab !== "kospi_weather" && activeTab !== "top30" && activeTab !== "super_stocks" && activeTab !== "trend_up_breadth" ? (
             <div className="flex flex-col items-center justify-center h-full text-gray-400 gap-2 font-medium">
               {datesLoading ? (
                 <div className="animate-pulse">데이터를 로드하고 있습니다...</div>
@@ -742,6 +744,16 @@ function TrendPageContent() {
 
               {activeTab === "top30" && (
                 <MarketCapTop30Panel />
+              )}
+
+              {activeTab === "super_stocks" && (
+                <div className="w-full h-screen flex flex-col">
+                  <iframe
+                    src="/api/super-stocks/html"
+                    title="한국 증시 역사적 주도주 (Super Stocks)"
+                    className="w-full flex-1 min-h-0 border-0 bg-gray-950"
+                  />
+                </div>
               )}
 
               {activeTab === "returns" && (

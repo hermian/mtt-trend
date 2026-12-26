@@ -361,6 +361,22 @@ def list_dates(
 
 
 # ---------------------------------------------------------------------------
+# /api/super-stocks/html
+# ---------------------------------------------------------------------------
+from fastapi import HTTPException
+from fastapi.responses import FileResponse
+
+
+@app.get("/api/super-stocks/html", tags=["super-stocks"])
+def get_super_stocks_html():
+    """Serve imarcap-generated ~/.cache/db/super_stocks.html."""
+    html_path = Path.home() / ".cache" / "db" / "super_stocks.html"
+    if not html_path.is_file():
+        raise HTTPException(status_code=404, detail=f"super_stocks.html not found: {html_path}")
+    return FileResponse(html_path, media_type="text/html; charset=utf-8")
+
+
+# ---------------------------------------------------------------------------
 # Health check
 # ---------------------------------------------------------------------------
 @app.get("/health", tags=["health"])

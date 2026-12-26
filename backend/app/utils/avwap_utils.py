@@ -175,7 +175,7 @@ _US_ETF_MASTER_CACHE: Optional[List[Tuple[str, str, str, str]]] = None
 # 이전부터 있던 동작이며(당시엔 pandas 인덱스 슬라이싱 2곳), SQL 술어로 밀어내면
 # DuckDB Zone Map pruning 으로 조회가 264ms → 26ms 로 줄어든다. 세 곳이 같은 값을 써야
 # 하므로 상수로 둔다(경로마다 다른 컷을 쓰면 같은 종목이 경로에 따라 다른 길이가 된다).
-_AVWAP_MIN_DATE = "2000-01-01"
+_AVWAP_MIN_DATE = "1990-01-01"
 
 
 def _marcap_query_df(sql: str, params: list, db_path: str = "~/.cache/db/marcap.duckdb"):

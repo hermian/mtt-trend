@@ -124,6 +124,8 @@ export function Sidebar() {
     pathname.startsWith("/trend") && searchParams.get("tab") === "stockbee_mm";
   const isTop30Active =
     pathname.startsWith("/trend") && searchParams.get("tab") === "top30";
+  const isSuperStocksActive =
+    pathname.startsWith("/trend") && searchParams.get("tab") === "super_stocks";
   const isWeatherActive =
     pathname.startsWith("/trend") && (searchParams.get("tab") === "kospi_weather" || searchParams.get("tab") === "weather_20panel");
   const isAvwapActive =
@@ -634,6 +636,32 @@ export function Sidebar() {
             <path d="M7 17l4-6 2 3 4-5 2 2" />
           </svg>
           {!collapsed && <span className="truncate">시총 TOP 30</span>}
+        </Link>
+
+        {/* 역사적 주도주 (Super Stocks) */}
+        <Link
+          href="/trend?tab=super_stocks"
+          className={clsx(
+            "flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors text-sm h-10 w-full mt-2",
+            isSuperStocksActive
+              ? "bg-amber-600 text-white shadow-lg"
+              : "bg-amber-600/20 text-amber-400 hover:bg-amber-600/30 border border-amber-600/30"
+          )}
+          title={collapsed ? "역사적 주도주" : undefined}
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            className="w-5 h-5 flex-shrink-0"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+          </svg>
+          {!collapsed && <span className="truncate">역사적 주도주</span>}
         </Link>
 
         {/* Sync Button */}

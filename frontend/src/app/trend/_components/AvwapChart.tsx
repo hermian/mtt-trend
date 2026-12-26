@@ -167,6 +167,8 @@ export function AvwapChart() {
   const paramType = searchParams?.get("type") || null;
   const paramCountry = searchParams?.get("country") || null;
   const paramMarket = searchParams?.get("market") || null;
+  const paramFrom = searchParams?.get("from") || null;
+  const paramTo = searchParams?.get("to") || null;
 
   const [market, setMarket] = useState<AvwapMarket>("kospi");
   const [interval, setInterval] = useState<"1D" | "1W" | "1M" | "1Q" | "1Y">("1D");
@@ -218,7 +220,13 @@ export function AvwapChart() {
       }
       setSearchQuery(paramName ? `${paramName} (${paramSymbol})` : paramSymbol);
     }
-  }, [paramSymbol, paramName, paramType, paramCountry, paramMarket]);
+    if (paramFrom) {
+      setChartStartDate(paramFrom);
+    }
+    if (paramTo) {
+      setChartEndDate(paramTo);
+    }
+  }, [paramSymbol, paramName, paramType, paramCountry, paramMarket, paramFrom, paramTo]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState<number>(-1);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -364,9 +372,12 @@ export function AvwapChart() {
     return 4;
   });
   const [showRsiPopover, setShowRsiPopover] = useState(false);
-  const [chartStartDate, setChartStartDate] = useState<string>("");
-  const chartStartDateRef = useRef<string>("");
+  const [chartStartDate, setChartStartDate] = useState<string>(paramFrom || "");
+  const chartStartDateRef = useRef<string>(paramFrom || "");
   chartStartDateRef.current = chartStartDate;
+  const [chartEndDate, setChartEndDate] = useState<string>(paramTo || "");
+  const chartEndDateRef = useRef<string>(paramTo || "");
+  chartEndDateRef.current = chartEndDate;
   const [showStartDatePopover, setShowStartDatePopover] = useState(false);
   const [showMacd, setShowMacd] = useState(true);
   const [showStoc, setShowStoc] = useState(true);
@@ -4745,7 +4756,14 @@ export function AvwapChart() {
                 : totalBars;
             from = Math.max(0, totalBars - displayCount);
           }
-          const to = totalBars + 5;
+          let to = totalBars + 5;
+          const customEnd = chartEndDateRef.current;
+          if (customEnd) {
+            const endIdx = pts.findIndex((p) => (toChartTime(p.date) || p.date) >= customEnd);
+            if (endIdx >= 0) {
+              to = Math.min(totalBars + 5, endIdx + 5);
+            }
+          }
           firstChart.timeScale().setVisibleLogicalRange({ from, to });
         }
 

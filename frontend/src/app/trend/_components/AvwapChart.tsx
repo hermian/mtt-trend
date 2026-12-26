@@ -388,6 +388,42 @@ export function AvwapChart() {
     }
     return true;
   });
+  const [volRatioMode, setVolRatioMode] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_vol_ratio_mode");
+        if (saved !== null) return JSON.parse(saved);
+      } catch {}
+    }
+    return true;
+  });
+  const [amtRatioMode, setAmtRatioMode] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_amt_ratio_mode");
+        if (saved !== null) return JSON.parse(saved);
+      } catch {}
+    }
+    return true;
+  });
+  const toggleVolRatioMode = useCallback(() => {
+    setVolRatioMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("mtt_vol_ratio_mode", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+  const toggleAmtRatioMode = useCallback(() => {
+    setAmtRatioMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("mtt_amt_ratio_mode", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
   const [showVixFix, setShowVixFix] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
       try {
@@ -597,6 +633,8 @@ export function AvwapChart() {
     mdd: showMdd,
     volume: showVolume,
     vixFix: showVixFix,
+    volRatio: volRatioMode,
+    amtRatio: amtRatioMode,
   });
 
   useEffect(() => {
@@ -616,8 +654,10 @@ export function AvwapChart() {
       mdd: showMdd,
       volume: showVolume,
       vixFix: showVixFix,
+      volRatio: volRatioMode,
+      amtRatio: amtRatioMode,
     };
-  }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showKhkLine, showSupertrend, hiddenMaKeys, showMdd, showVolume, showVixFix]);
+  }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showKhkLine, showSupertrend, hiddenMaKeys, showMdd, showVolume, showVixFix, volRatioMode, amtRatioMode]);
 
   // Click-to-Highlight Line Selection (default EMA_21 on 1D, SMA_10 on 1W)
   const [selectedLineId, setSelectedLineId] = useState<string | null>("EMA_21");
@@ -2227,9 +2267,14 @@ export function AvwapChart() {
         : (pt.open != null ? pt.close >= pt.open : true);
       const volPl = plMap.get("vol");
       if (volPl) {
-        if (showLinesRef.current.volume && pt.volume != null && Number.isFinite(pt.volume)) {
+        const volPrice = showLinesRef.current.volRatio
+          ? (pt.volume != null && pt.vol_ma != null && Number.isFinite(pt.volume) && Number.isFinite(pt.vol_ma) && pt.vol_ma > 0
+              ? (pt.volume / pt.vol_ma) * 100
+              : null)
+          : (pt.volume != null && Number.isFinite(pt.volume) ? pt.volume : null);
+        if (showLinesRef.current.volume && volPrice != null) {
           volPl.applyOptions({
-            price: pt.volume,
+            price: volPrice,
             color: isLight
               ? (isUpBar ? "#000000" : "#ef4444")
               : (isUpBar ? "rgba(239, 68, 68, 0.9)" : "rgba(59, 130, 246, 0.9)"),
@@ -2243,7 +2288,7 @@ export function AvwapChart() {
 
       const volMaPl = plMap.get("vol_ma");
       if (volMaPl) {
-        if (showLinesRef.current.volume && pt.vol_ma != null && Number.isFinite(pt.vol_ma)) {
+        if (!showLinesRef.current.volRatio && showLinesRef.current.volume && pt.vol_ma != null && Number.isFinite(pt.vol_ma)) {
           volMaPl.applyOptions({
             price: pt.vol_ma,
             axisLabelVisible: true,
@@ -2257,9 +2302,14 @@ export function AvwapChart() {
       // 4. Amount & SMA50
       const amtPl = plMap.get("amt");
       if (amtPl) {
-        if (pt.amount != null && Number.isFinite(pt.amount)) {
+        const amtPrice = showLinesRef.current.amtRatio
+          ? (pt.amount != null && pt.amount_sma50 != null && Number.isFinite(pt.amount) && Number.isFinite(pt.amount_sma50) && pt.amount_sma50 > 0
+              ? (pt.amount / pt.amount_sma50) * 100
+              : null)
+          : (pt.amount != null && Number.isFinite(pt.amount) ? pt.amount : null);
+        if (amtPrice != null) {
           amtPl.applyOptions({
-            price: pt.amount,
+            price: amtPrice,
             color: isLight
               ? (isUpBar ? "#000000" : "#ef4444")
               : (isUpBar ? "rgba(239, 68, 68, 0.9)" : "rgba(59, 130, 246, 0.9)"),
@@ -2273,7 +2323,7 @@ export function AvwapChart() {
 
       const amtSmaPl = plMap.get("amt_sma");
       if (amtSmaPl) {
-        if (pt.amount_sma50 != null && Number.isFinite(pt.amount_sma50)) {
+        if (!showLinesRef.current.amtRatio && pt.amount_sma50 != null && Number.isFinite(pt.amount_sma50)) {
           amtSmaPl.applyOptions({
             price: pt.amount_sma50,
             axisLabelVisible: true,
@@ -3515,12 +3565,31 @@ export function AvwapChart() {
 
         // 3. Panel: Volume & VIX Fix
         else if (panel.id === "volume") {
+          const volPriceFormat = volRatioMode
+            ? {
+                type: "custom" as const,
+                formatter: (v: number) => `${Math.round(v)}`,
+                minMove: 1,
+              }
+            : { type: "volume" as const };
           const volSeries = chart.addSeries(HistogramSeries, {
-            priceFormat: { type: "volume" },
+            priceFormat: volPriceFormat,
             priceLineVisible: false,
             lastValueVisible: false,
           });
           activeSeries.push(volSeries);
+
+          if (showVolume && volRatioMode) {
+            volSeries.createPriceLine({
+              price: 100,
+              color: isLight ? "#2563eb" : "#60a5fa",
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              lineVisible: true,
+              axisLabelVisible: true,
+              title: "",
+            });
+          }
 
           const volHoverLine = volSeries.createPriceLine({
             price: 0,
@@ -3536,7 +3605,7 @@ export function AvwapChart() {
           const volMaSeries = chart.addSeries(LineSeries, {
             color: isLight ? "#2563eb" : "#60a5fa",
             lineWidth: 1,
-            priceFormat: { type: "volume" },
+            priceFormat: volPriceFormat,
             priceLineVisible: false,
             lastValueVisible: false,
           });
@@ -3570,25 +3639,31 @@ export function AvwapChart() {
 
         // 4. Panel: Trading Amount (거래대금) & Amount SMA50
         else if (panel.id === "amount") {
-          const amtFormat = {
-            type: "custom" as const,
-            formatter: (price: number) => {
-              if (isEokUnit || chartData?.amount_unit === "억원") {
-                return price >= 10000 ? `${(price / 10000).toFixed(1)}조` : `${Math.round(price).toLocaleString()}억`;
+          const amtFormat = amtRatioMode
+            ? {
+                type: "custom" as const,
+                formatter: (v: number) => `${Math.round(v)}`,
+                minMove: 1,
               }
-              if (chartData?.amount_unit === "백만$") {
-                return price >= 1000 ? `${(price / 1000).toFixed(1)}B$` : `${Math.round(price).toLocaleString()}M$`;
-              }
-              if (chartData?.amount_unit === "억$") {
-                return price >= 10000 ? `${(price / 10000).toFixed(1)}조$` : `${Math.round(price).toLocaleString()}억$`;
-              }
-              if (chartData?.amount_unit === "조$") {
-                return `${price.toFixed(1)}조$`;
-              }
-              return `${price.toFixed(1)}조`;
-            },
-            minMove: isEokUnit ? 1 : 0.1,
-          };
+            : {
+                type: "custom" as const,
+                formatter: (price: number) => {
+                  if (isEokUnit || chartData?.amount_unit === "억원") {
+                    return price >= 10000 ? `${(price / 10000).toFixed(1)}조` : `${Math.round(price).toLocaleString()}억`;
+                  }
+                  if (chartData?.amount_unit === "백만$") {
+                    return price >= 1000 ? `${(price / 1000).toFixed(1)}B$` : `${Math.round(price).toLocaleString()}M$`;
+                  }
+                  if (chartData?.amount_unit === "억$") {
+                    return price >= 10000 ? `${(price / 10000).toFixed(1)}조$` : `${Math.round(price).toLocaleString()}억$`;
+                  }
+                  if (chartData?.amount_unit === "조$") {
+                    return `${price.toFixed(1)}조$`;
+                  }
+                  return `${price.toFixed(1)}조`;
+                },
+                minMove: isEokUnit ? 1 : 0.1,
+              };
 
           const amtSeries = chart.addSeries(HistogramSeries, {
             priceFormat: amtFormat,
@@ -3596,6 +3671,18 @@ export function AvwapChart() {
             lastValueVisible: false,
           });
           activeSeries.push(amtSeries);
+
+          if (amtRatioMode) {
+            amtSeries.createPriceLine({
+              price: 100,
+              color: isLight ? "#d97706" : "#f59e0b",
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              lineVisible: true,
+              axisLabelVisible: true,
+              title: "",
+            });
+          }
 
           const amtHoverLine = amtSeries.createPriceLine({
             price: 0,
@@ -3613,7 +3700,7 @@ export function AvwapChart() {
             lineWidth: 2,
             priceFormat: amtFormat,
             priceLineVisible: false,
-            lastValueVisible: true,
+            lastValueVisible: !amtRatioMode,
           });
           activeSeries.push(amtSmaSeries);
 
@@ -4527,20 +4614,26 @@ export function AvwapChart() {
             .map((p, idx) => {
               const time = toChartTime(p.date);
               if (!time) return null;
+              const value = volRatioMode
+                ? (p.volume != null && p.vol_ma != null && Number.isFinite(p.volume) && Number.isFinite(p.vol_ma) && p.vol_ma > 0
+                    ? (p.volume / p.vol_ma) * 100
+                    : null)
+                : p.volume;
+              if (value == null) return null;
               const prev = idx > 0 ? pts[idx - 1] : null;
               const isUp = isLight
                 ? (p.change_pct != null ? p.change_pct >= 0 : (prev ? p.close >= prev.close : (p.open != null ? p.close >= p.open : true)))
                 : (p.open != null ? p.close >= p.open : true);
               return {
                 time,
-                value: p.volume,
+                value,
                 color: isUp ? volUpColor : volDnColor,
               };
             })
             .filter((v): v is NonNullable<typeof v> => v !== null);
           volS.setData(showVolume ? volData : []);
 
-          volMaS.setData(showVolume ? linePoints((p) => p.vol_ma) : []);
+          volMaS.setData(showVolume && !volRatioMode ? linePoints((p) => p.vol_ma) : []);
           vixS.setData(showVixFix ? linePoints((p) => p.vix_fix) : []);
         }
 
@@ -4556,20 +4649,26 @@ export function AvwapChart() {
             .map((p, idx) => {
               const time = toChartTime(p.date);
               if (!time || p.amount == null) return null;
+              const value = amtRatioMode
+                ? (p.amount_sma50 != null && Number.isFinite(p.amount) && Number.isFinite(p.amount_sma50) && p.amount_sma50 > 0
+                    ? (p.amount / p.amount_sma50) * 100
+                    : null)
+                : p.amount;
+              if (value == null) return null;
               const prev = idx > 0 ? pts[idx - 1] : null;
               const isUp = isLight
                 ? (p.change_pct != null ? p.change_pct >= 0 : (prev ? p.close >= prev.close : (p.open != null ? p.close >= p.open : true)))
                 : (p.open != null ? p.close >= p.open : true);
               return {
                 time,
-                value: p.amount,
+                value,
                 color: isUp ? amtUpColor : amtDnColor,
               };
             })
             .filter((v): v is NonNullable<typeof v> => v !== null);
           amtS.setData(amtData);
 
-          amtSmaS.setData(linePoints((p) => p.amount_sma50));
+          amtSmaS.setData(!amtRatioMode ? linePoints((p) => p.amount_sma50) : []);
         }
 
         // RSI
@@ -4662,7 +4761,7 @@ export function AvwapChart() {
       cleanup();
     if (isKojiroMode) return;
     };
-  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, isAssetSymbol, showMansfield, mansfieldResult, showVolume, showVixFix, showAmount, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult, showMacro, selectedMacroDefs, macroAlignedMap, isKojiroMode]);
+  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, isAssetSymbol, showMansfield, mansfieldResult, showVolume, showVixFix, volRatioMode, showAmount, amtRatioMode, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult, showMacro, selectedMacroDefs, macroAlignedMap, isKojiroMode]);
 
   // Update dynamic visibility of optional lines without rebuilding charts
   useEffect(() => {
@@ -4798,13 +4897,19 @@ export function AvwapChart() {
             .map((p, idx) => {
               const time = toChartTime(p.date);
               if (!time) return null;
+              const value = volRatioMode
+                ? (p.volume != null && p.vol_ma != null && Number.isFinite(p.volume) && Number.isFinite(p.vol_ma) && p.vol_ma > 0
+                    ? (p.volume / p.vol_ma) * 100
+                    : null)
+                : p.volume;
+              if (value == null) return null;
               const prev = idx > 0 ? chartData.points[idx - 1] : null;
               const isUp = isLight
                 ? (p.change_pct != null ? p.change_pct >= 0 : (prev ? p.close >= prev.close : (p.open != null ? p.close >= p.open : true)))
                 : (p.open != null ? p.close >= p.open : true);
               return {
                 time,
-                value: p.volume,
+                value,
                 color: isUp ? volUpColor : volDnColor,
               };
             })
@@ -4812,14 +4917,14 @@ export function AvwapChart() {
           volSeriesList[0].setData(showVolume ? volData : []);
         }
         if (volSeriesList[1]) {
-          volSeriesList[1].setData(showVolume ? linePoints((p) => p.vol_ma) : []);
+          volSeriesList[1].setData(showVolume && !volRatioMode ? linePoints((p) => p.vol_ma) : []);
         }
         if (volSeriesList[2]) {
           volSeriesList[2].setData(showVixFix ? linePoints((p) => p.vix_fix) : []);
         }
       }
     }
-  }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showSupertrend, supertrendConfig, showIchimoku, ichimokuResult, ichimokuLines, showDdFtd, showVsa, vsaResult, buildCombinedCandleMarkers, showVolume, showVixFix, chartType, interval, enabledAnchors, hiddenMaKeys, chartData, hpResult, supertrendSeries, isKospi, showKhkLine, khkLineData, isLight]);
+  }, [showVwap, showHvwap, showLvwap, showBbUpper, showHp, showSupertrend, supertrendConfig, showIchimoku, ichimokuResult, ichimokuLines, showDdFtd, showVsa, vsaResult, buildCombinedCandleMarkers, showVolume, showVixFix, volRatioMode, chartType, interval, enabledAnchors, hiddenMaKeys, chartData, hpResult, supertrendSeries, isKospi, showKhkLine, khkLineData, isLight]);
 
   // Update Drawdown (MDD / 52W / 3Y) series dynamically when ddPeriod changes
   useEffect(() => {
@@ -7444,34 +7549,54 @@ export function AvwapChart() {
           {/* Panel 3: Volume & VIX Fix */}
           {(showVolume || showVixFix) && (
             <div className={`w-full shrink-0 relative ${panelBgClass} ${showAmount || showRsi || showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
-              <button
-                type="button"
-                onClick={() => togglePanelBadge("volume")}
-                title={expandedPanels.volume ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
-                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
-                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
-                }`}
-              >
-                <span>
-                  {expandedPanels.volume
-                    ? showVolume && showVixFix
-                      ? "거래량 (막대) & VIX Fix (초록 점선)"
+              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => togglePanelBadge("volume")}
+                  title={expandedPanels.volume ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                  className={`flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
+                    isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                  }`}
+                >
+                  <span>
+                    {expandedPanels.volume
+                      ? showVolume && showVixFix
+                        ? `거래량 (${volRatioMode ? "MA=100" : "막대"}) & VIX Fix (초록 점선)`
+                        : showVolume
+                        ? `거래량 (${volRatioMode ? "MA=100" : "막대"})`
+                        : "VIX Fix (초록 점선)"
+                      : showVolume && showVixFix
+                      ? "거래량·VIX"
                       : showVolume
-                      ? "거래량 (막대)"
-                      : "VIX Fix (초록 점선)"
-                    : showVolume && showVixFix
-                    ? "거래량·VIX"
-                    : showVolume
-                    ? "거래량"
-                    : "VIX Fix"}
-                </span>
-                {expandedPanels.volume && market.toLowerCase() === "sox" && !symbol && showVolume && (
-                  <span className="text-[10px] font-normal text-sky-300 bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-800/60 font-mono">
-                    [프록시: SOXX ETF 거래량]
+                      ? "거래량"
+                      : "VIX Fix"}
                   </span>
+                  {expandedPanels.volume && market.toLowerCase() === "sox" && !symbol && showVolume && (
+                    <span className="text-[10px] font-normal text-sky-300 bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-800/60 font-mono">
+                      [프록시: SOXX ETF 거래량]
+                    </span>
+                  )}
+                  <span className="text-[9px] opacity-60">{expandedPanels.volume ? "▾" : "▸"}</span>
+                </button>
+                {showVolume && (
+                  <button
+                    type="button"
+                    onClick={toggleVolRatioMode}
+                    title="클릭하여 거래량 표시 방식 전환 (MA=100 비율 / 절대값)"
+                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border cursor-pointer transition-all ${
+                      volRatioMode
+                        ? isLight
+                          ? "bg-blue-50 border-blue-400 text-blue-700"
+                          : "bg-blue-500/20 border-blue-500/40 text-blue-300"
+                        : isLight
+                        ? "bg-white/90 border-gray-300 text-gray-500 hover:text-gray-800"
+                        : "bg-gray-900/60 border-gray-700 text-gray-400 hover:text-gray-200"
+                    }`}
+                  >
+                    {volRatioMode ? "비율" : "절대"}
+                  </button>
                 )}
-                <span className="text-[9px] opacity-60">{expandedPanels.volume ? "▾" : "▸"}</span>
-              </button>
+              </div>
               <div data-chart-id="volume" className="w-full" />
             </div>
           )}
@@ -7479,34 +7604,52 @@ export function AvwapChart() {
           {/* Panel 4: Trading Amount (거래대금) & SMA50 */}
           {showAmount && (
             <div className={`w-full shrink-0 relative ${panelBgClass} ${showRsi || showMacd || showStoc || showAtrM || showAdx ? `border-b ${panelBorderClass}` : ""}`}>
-              <button
-                type="button"
-                onClick={() => togglePanelBadge("amount")}
-                title={expandedPanels.amount ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
-                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
-                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
-                }`}
-              >
-                <span>거래대금 ({chartData?.amount_unit || "조원"})</span>
-                {expandedPanels.amount && (
-                  <>
-                    {market.toLowerCase() === "sox" && !symbol ? (
-                      <span className="text-[10px] font-normal text-sky-300 bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-800/60 font-mono">
-                        [프록시: SOXX ETF 거래대금]
-                      </span>
-                    ) : Boolean(
-                      chartData?.amount_unit === "조$" ||
-                      (!symbol && ["sp500", "nasdaq100", "dow", "dow30"].includes(market.toLowerCase()))
-                    ) && (
-                      <span className="text-[10px] font-normal text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-800/60 font-mono">
-                        [추정식: 종가(Close) × 거래량(Volume)]
-                      </span>
-                    )}
-                    <span>& SMA (주황 실선)</span>
-                  </>
-                )}
-                <span className="text-[9px] opacity-60">{expandedPanels.amount ? "▾" : "▸"}</span>
-              </button>
+              <div className="absolute top-1.5 left-3 z-10 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => togglePanelBadge("amount")}
+                  title={expandedPanels.amount ? "클릭하여 접기" : "클릭하여 상세 펼치기"}
+                  className={`flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border cursor-pointer ${
+                    isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                  }`}
+                >
+                  <span>{amtRatioMode ? "거래대금 (MA=100)" : `거래대금 (${chartData?.amount_unit || "조원"})`}</span>
+                  {expandedPanels.amount && (
+                    <>
+                      {market.toLowerCase() === "sox" && !symbol ? (
+                        <span className="text-[10px] font-normal text-sky-300 bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-800/60 font-mono">
+                          [프록시: SOXX ETF 거래대금]
+                        </span>
+                      ) : Boolean(
+                        chartData?.amount_unit === "조$" ||
+                        (!symbol && ["sp500", "nasdaq100", "dow", "dow30"].includes(market.toLowerCase()))
+                      ) && (
+                        <span className="text-[10px] font-normal text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-800/60 font-mono">
+                          [추정식: 종가(Close) × 거래량(Volume)]
+                        </span>
+                      )}
+                      {!amtRatioMode && <span>& SMA (주황 실선)</span>}
+                    </>
+                  )}
+                  <span className="text-[9px] opacity-60">{expandedPanels.amount ? "▾" : "▸"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleAmtRatioMode}
+                  title="클릭하여 거래대금 표시 방식 전환 (MA=100 비율 / 절대값)"
+                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border cursor-pointer transition-all ${
+                    amtRatioMode
+                      ? isLight
+                        ? "bg-amber-50 border-amber-400 text-amber-700"
+                        : "bg-amber-500/20 border-amber-500/40 text-amber-300"
+                      : isLight
+                      ? "bg-white/90 border-gray-300 text-gray-500 hover:text-gray-800"
+                      : "bg-gray-900/60 border-gray-700 text-gray-400 hover:text-gray-200"
+                  }`}
+                >
+                  {amtRatioMode ? "비율" : "절대"}
+                </button>
+              </div>
               <div data-chart-id="amount" className="w-full" />
             </div>
           )}

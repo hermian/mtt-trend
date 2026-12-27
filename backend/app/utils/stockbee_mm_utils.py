@@ -21,8 +21,23 @@ _SELECT_COLS = """
     stock_count, t2108, kospi
 """
 
+_SELECT_COLS_US = """
+    date,
+    bo_up, bo_dn,
+    five_d_r, ten_d_r,
+    q_up_25p, q_dn_25p,
+    m_up_25p, m_dn_25p, m_up_50p, m_dn_50p,
+    d34_up_13p, d34_dn_13p,
+    stock_count, t2108, sp500 AS kospi
+"""
 
-def get_stockbee_mm_db_path() -> Path:
+
+def get_stockbee_mm_db_path(market: str = "all") -> Path:
+    if market.lower() == "us":
+        override = os.environ.get("STOCKBEE_MM_US_DB_PATH")
+        if override:
+            return Path(override).expanduser().resolve()
+        return Path.home() / ".cache" / "db" / "stockbee_mm_us.db"
     override = os.environ.get("STOCKBEE_MM_DB_PATH")
     if override:
         return Path(override).expanduser().resolve()
@@ -33,6 +48,7 @@ TABLE_MAP = {
     "all": "stockbee_mm",
     "kospi": "stockbee_mm_kospi",
     "kosdaq": "stockbee_mm_kosdaq",
+    "us": "stockbee_mm_us",
 }
 
 
@@ -58,7 +74,7 @@ def _connect_ro(db_path: Path, table_name: str = "stockbee_mm") -> Optional[sqli
 def list_stockbee_mm_years(market: str = "all") -> Optional[List[int]]:
     """DB에 존재하는 연도 목록 (내림차순). DB 없으면 None."""
     table_name = TABLE_MAP.get(market.lower(), "stockbee_mm")
-    db_path = get_stockbee_mm_db_path()
+    db_path = get_stockbee_mm_db_path(market)
     conn = _connect_ro(db_path, table_name=table_name)
     if conn is None:
         return None
@@ -83,6 +99,7 @@ def load_stockbee_mm(
     market: str = "all",
     year: Optional[int] = None,
     limit: Optional[int] = None,
+    all_history: bool = False,
 ) -> Optional[Tuple[List[dict], List[int]]]:
     """
     stockbee_mm(_kospi / _kosdaq) 행을 날짜 내림차순으로 반환합니다.
@@ -95,7 +112,7 @@ def load_stockbee_mm(
     Returns: (rows, years) 또는 DB 문제 시 None
     """
     table_name = TABLE_MAP.get(market.lower(), "stockbee_mm")
-    db_path = get_stockbee_mm_db_path()
+    db_path = get_stockbee_mm_db_path(market)
     conn = _connect_ro(db_path, table_name=table_name)
     if conn is None:
         return None
@@ -116,7 +133,7 @@ def load_stockbee_mm(
         if year is not None:
             where = "WHERE date >= ? AND date <= ?"
             params.extend([f"{int(year):04d}-01-01", f"{int(year):04d}-12-31"])
-        else:
+        elif not all_history:
             max_row = conn.execute(f"SELECT MAX(date) AS d FROM {table_name}").fetchone()
             max_date_str = max_row["d"] if max_row else None
             if max_date_str:
@@ -128,8 +145,9 @@ def load_stockbee_mm(
                 where = "WHERE date >= ?"
                 params.append(start_dt.strftime("%Y-%m-%d"))
 
+        select_cols = _SELECT_COLS_US if market.lower() == "us" else _SELECT_COLS
         sql = f"""
-            SELECT {_SELECT_COLS}
+            SELECT {select_cols}
             FROM {table_name}
             {where}
             ORDER BY date DESC

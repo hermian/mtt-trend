@@ -117,11 +117,15 @@ interface MmColumnDef {
 
 /** 미국 Stockbee Market Monitor 시트 기준 컬럼 순서 및 정의 */
 function getColumns(market: MarketTab): MmColumnDef[] {
-  const indexLabel = market === "kosdaq" ? "KOSDAQ" : "KOSPI";
+  const indexLabel =
+    market === "us" ? "S&P 500" : market === "kosdaq" ? "KOSDAQ" : "KOSPI";
+  const indexSub = market === "us" ? "S&P" : "S&P 대응";
   const indexTooltip =
-    market === "kosdaq"
-      ? "KOSDAQ 지수 종가 (미국 시트 S&P 500 대응)"
-      : "KOSPI 지수 종가 (미국 시트 S&P 500 대응)";
+    market === "us"
+      ? "S&P 500 지수 종가"
+      : market === "kosdaq"
+        ? "KOSDAQ 지수 종가 (미국 시트 S&P 500 대응)"
+        : "KOSPI 지수 종가 (미국 시트 S&P 500 대응)";
 
   return [
     {
@@ -232,7 +236,7 @@ function getColumns(market: MarketTab): MmColumnDef[] {
     {
       key: "kospi",
       label: indexLabel,
-      sub: "S&P 대응",
+      sub: indexSub,
       tooltip: indexTooltip,
       format: "2",
     },
@@ -248,17 +252,20 @@ const KoreaTable = memo(function KoreaTable({
 }) {
   const columns = useMemo(() => getColumns(market), [market]);
   const rowsWithTones = useMemo(() => {
+    const threshold = market === "us" ? 1000 : 150;
     return rows.map((row) => ({
       row,
-      tones: cellTones(row),
+      tones: cellTones(row, threshold),
     }));
-  }, [rows]);
+  }, [rows, market]);
 
   if (rows.length === 0) {
     return (
       <div className="bg-white rounded-xl border border-gray-300 p-12 text-center">
         <p className="text-sm text-gray-500">
-          데이터가 없습니다. marcap `job-stockbee --backfill` 후 일일 job이 DB를 채워야 합니다.
+          {market === "us"
+            ? "데이터가 없습니다. `backend/scripts/sync_stockbee_mm_us.py` 실행으로 미국 DB를 채워야 합니다."
+            : "데이터가 없습니다. marcap `job-stockbee --backfill` 후 일일 job이 DB를 채워야 합니다."}
         </p>
       </div>
     );
@@ -347,33 +354,6 @@ const KoreaTable = memo(function KoreaTable({
   );
 });
 
-const UsIframe = memo(function UsIframe({ year }: { year: number }) {
-  const url = getStockbeeMmUsUrl(year);
-  return (
-    <div className="flex flex-col gap-2 flex-1 min-h-0 h-full pb-6">
-      <div className="flex justify-end">
-        <a
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-xs font-bold text-blue-400 hover:text-blue-300 bg-blue-900/20 px-3 py-1.5 rounded-lg border border-blue-900/30 transition-colors"
-        >
-          원본 열기 ↗
-        </a>
-      </div>
-      <div className="flex-1 min-h-[800px] xl:min-h-[880px] w-full rounded-xl border border-gray-300 bg-white shadow-sm overflow-hidden">
-        <iframe
-          key={url}
-          title={`Stockbee MM US ${year}`}
-          src={url}
-          className="w-full h-full min-h-[800px] xl:min-h-[880px] bg-white border-0"
-          sandbox="allow-scripts allow-same-origin allow-popups"
-        />
-      </div>
-    </div>
-  );
-});
-
 const US_YEARS = Object.keys(STOCKBEE_MM_US_YEAR_GIDS)
   .map(Number)
   .sort((a, b) => b - a);
@@ -383,35 +363,45 @@ export function StockbeeMmPanel() {
   const [period, setPeriod] = useState<Period>("1y");
   const [rows, setRows] = useState<StockbeeMmRow[]>([]);
   const [krYears, setKrYears] = useState<number[]>([]);
+  const [usYears, setUsYears] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const isKr = market !== "us";
 
   const yearOptions = useMemo(() => {
-    if (market === "us") return US_YEARS;
+    if (market === "us") return usYears.length > 0 ? usYears : US_YEARS;
     return krYears.length > 0 ? krYears : US_YEARS;
-  }, [market, krYears]);
+  }, [market, krYears, usYears]);
 
   const usYear = useMemo(() => {
     if (typeof period === "number") return period;
-    return US_YEARS[0] ?? 2026;
-  }, [period]);
+    return (usYears.length > 0 ? usYears[0] : US_YEARS[0]) ?? 2026;
+  }, [period, usYears]);
 
   useEffect(() => {
-    if (!isKr) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
     const yearParam = typeof period === "number" ? period : undefined;
-    const apiMarket = market === "kospi" ? "kospi" : market === "kosdaq" ? "kosdaq" : "all";
+    const apiMarket =
+      market === "us"
+        ? "us"
+        : market === "kospi"
+          ? "kospi"
+          : market === "kosdaq"
+            ? "kosdaq"
+            : "all";
 
     api
       .getStockbeeMm({ market: apiMarket, year: yearParam })
       .then((res) => {
         if (cancelled) return;
         setRows(res.data ?? []);
-        if (res.years?.length) setKrYears(res.years);
+        if (res.years?.length) {
+          if (market === "us") setUsYears(res.years);
+          else setKrYears(res.years);
+        }
       })
       .catch((e: unknown) => {
         if (!cancelled) {
@@ -425,7 +415,7 @@ export function StockbeeMmPanel() {
     return () => {
       cancelled = true;
     };
-  }, [market, period, isKr]);
+  }, [market, period]);
 
   // 미국 탭에서 없는 연도가 선택된 경우 최신 연도로 보정
   useEffect(() => {
@@ -474,9 +464,7 @@ export function StockbeeMmPanel() {
             }}
             className="bg-gray-800 text-gray-200 text-xs border border-gray-700 rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-blue-500"
           >
-            <option value="1y">
-              {isKr ? "최근 1년" : `최신 (${US_YEARS[0] ?? 2026})`}
-            </option>
+            <option value="1y">최근 1년</option>
             {yearOptions.map((y) => (
               <option key={y} value={y}>
                 {y}년
@@ -485,26 +473,32 @@ export function StockbeeMmPanel() {
           </select>
         </label>
 
-        {isKr && !loading && !error && (
+        {!loading && !error && (
           <span className="text-[11px] text-gray-500 font-mono">
             {rows.length}일
           </span>
         )}
+        {!isKr && (
+          <a
+            href={getStockbeeMmUsUrl(usYear)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ml-auto text-xs font-bold text-blue-400 hover:text-blue-300 bg-blue-900/20 px-3 py-1.5 rounded-lg border border-blue-900/30 transition-colors"
+          >
+            원본 열기 ↗
+          </a>
+        )}
       </div>
 
-      {isKr ? (
-        <div className="flex-1 overflow-y-auto custom-scrollbar">
-          {loading && (
-            <p className="text-sm text-gray-500 py-12 text-center">로딩 중…</p>
-          )}
-          {error && (
-            <p className="text-sm text-red-400 py-8 text-center">{error}</p>
-          )}
-          {!loading && !error && <KoreaTable rows={rows} market={market} />}
-        </div>
-      ) : (
-        <UsIframe year={usYear} />
-      )}
+      <div className="flex-1 overflow-y-auto custom-scrollbar">
+        {loading && (
+          <p className="text-sm text-gray-500 py-12 text-center">로딩 중…</p>
+        )}
+        {error && (
+          <p className="text-sm text-red-400 py-8 text-center">{error}</p>
+        )}
+        {!loading && !error && <KoreaTable rows={rows} market={market} />}
+      </div>
     </div>
   );
 }

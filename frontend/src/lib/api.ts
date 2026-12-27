@@ -638,15 +638,17 @@ export const api = {
 
   // GET /api/charts/stockbee-mm → StockbeeMmResponse
   getStockbeeMm: async (params?: {
-    market?: "all" | "kospi" | "kosdaq";
+    market?: "all" | "kospi" | "kosdaq" | "us";
     year?: number;
     limit?: number;
+    all?: boolean;
   }): Promise<StockbeeMmResponse> => {
     const { data } = await apiClient.get<StockbeeMmResponse>("/api/charts/stockbee-mm", {
       params: {
         market: params?.market,
         year: params?.year,
         limit: params?.limit,
+        all: params?.all || undefined,
       },
     });
     return data;

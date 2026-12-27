@@ -278,6 +278,30 @@ export function AvwapChart() {
   const queryClient = useQueryClient();
 
   const isAssetSymbol = !!chartData?.symbol;
+  const isUsIndex =
+    !isAssetSymbol &&
+    (market === "sp500" || market === "nasdaq100" || market === "dow" || market === "sox");
+  const [showT2108, setShowT2108] = useState(true);
+  const [t2108Raw, setT2108Raw] = useState<{ date: string; value: number }[]>([]);
+
+  useEffect(() => {
+    if (!isUsIndex || !showT2108 || t2108Raw.length > 0) return;
+    let cancelled = false;
+    api
+      .getStockbeeMm({ market: "us", all: true })
+      .then((res) => {
+        if (cancelled) return;
+        const pts = (res.data ?? [])
+          .filter((r) => r.t2108 != null && Number.isFinite(r.t2108))
+          .map((r) => ({ date: r.date.slice(0, 10), value: Number(r.t2108) }))
+          .sort((a, b) => (a.date > b.date ? 1 : -1));
+        setT2108Raw(pts);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isUsIndex, showT2108, t2108Raw.length]);
   const rawAssetMarket = (chartData?.market || "").toUpperCase();
   const isUsAsset = ["NASDAQ", "NYSE", "AMEX", "US", "US_ETF", "ETF_US"].includes(rawAssetMarket);
   const effectiveBenchmark: KrMansfieldBenchmark = isUsAsset
@@ -1276,6 +1300,36 @@ export function AvwapChart() {
     });
     return map;
   }, [showMacro, chartData?.points, macroData?.data, selectedMacroDefs]);
+
+  const { t2108Series, t2108Map, latestT2108 } = useMemo(() => {
+    const series: ({ time: string; value: number } | { time: string })[] = [];
+    const map = new Map<string, number>();
+    if (!isUsIndex || !showT2108 || !chartData?.points?.length || t2108Raw.length === 0) {
+      return { t2108Series: series, t2108Map: map, latestT2108: null as number | null };
+    }
+    const barDates = chartData.points
+      .map((p) => toChartTime(p.date))
+      .filter((d): d is string => d !== null);
+    let j = 0;
+    let lastVal: number | null = null;
+    for (let i = 0; i < barDates.length; i++) {
+      const d = barDates[i];
+      const nextD = i + 1 < barDates.length ? barDates[i + 1] : undefined;
+      while (j < t2108Raw.length) {
+        if (nextD !== undefined && t2108Raw[j].date >= nextD) break;
+        lastVal = t2108Raw[j].value;
+        j++;
+      }
+      if (lastVal !== null) {
+        series.push({ time: d, value: lastVal });
+        map.set(d, lastVal);
+      } else {
+        // Whitespace point keeps logical bar indices 1:1 with main chart for setVisibleLogicalRange sync
+        series.push({ time: d });
+      }
+    }
+    return { t2108Series: series, t2108Map: map, latestT2108: lastVal };
+  }, [isUsIndex, showT2108, chartData?.points, t2108Raw]);
 
   // ADX (14) & PDI / MDI calculation
   const adxResult = useMemo<AdxResult | null>(() => {
@@ -2364,6 +2418,25 @@ export function AvwapChart() {
         }
       }
 
+      // T2108 Panel (US indices)
+      if (isUsIndex && showT2108) {
+        const timeStr = toChartTime(pt.date);
+        const val = timeStr ? t2108Map.get(timeStr) : undefined;
+        const pl = plMap.get("t2108");
+        if (pl) {
+          if (val !== undefined) {
+            pl.applyOptions({
+              price: val,
+              color: val < 20 ? "#ef4444" : "#22d3ee",
+              axisLabelVisible: true,
+              title: "",
+            });
+          } else {
+            pl.applyOptions({ axisLabelVisible: false });
+          }
+        }
+      }
+
       // 5. MACD Panel
       if (showMacd) {
         const timeStr = toChartTime(pt.date);
@@ -2607,6 +2680,9 @@ export function AvwapChart() {
         ...(showAdx
           ? [{ id: "adx", name: "ADX & DMI (ADX / +DI / -DI)", height: 110 }]
           : []),
+        ...(isUsIndex && showT2108
+          ? [{ id: "t2108", name: "T2108 (% Above 40MA)", height: 110 }]
+          : []),
         ...(showMacro
           ? [{ id: "macro", name: "Macro (macro.db)", height: 140 }]
           : []),
@@ -2658,7 +2734,9 @@ export function AvwapChart() {
                           ? { top: 0.1, bottom: 0.1 }
                           : panel.id === "adx"
                             ? { top: 0.08, bottom: 0.08 }
-                            : { top: 0.05, bottom: 0.05 },
+                            : panel.id === "t2108"
+                              ? { top: 0.08, bottom: 0.08 }
+                              : { top: 0.05, bottom: 0.05 },
             autoScale: true,
             minimumWidth: 95,
             mode: panel.id === "main"
@@ -3790,6 +3868,58 @@ export function AvwapChart() {
           crosshairPriceLinesRef.current.set("rsi", rsiHoverLine);
         }
 
+        // T2108 Panel (US indices, stockbee_mm_us.db)
+        else if (panel.id === "t2108") {
+          const t2108SeriesApi = chart.addSeries(BaselineSeries, {
+            baseValue: { type: "price", price: 20 },
+            topLineColor: "#22d3ee",
+            topFillColor1: "rgba(34, 211, 238, 0)",
+            topFillColor2: "rgba(34, 211, 238, 0)",
+            bottomLineColor: "#ef4444",
+            bottomFillColor1: "rgba(239, 68, 68, 0.08)",
+            bottomFillColor2: "rgba(239, 68, 68, 0.45)",
+            lineWidth: 2,
+            lineStyle: LineStyle.Solid,
+            priceFormat: {
+              type: "custom" as const,
+              formatter: (price: number) => `${price.toFixed(1)}%`,
+              minMove: 0.1,
+            },
+            priceLineVisible: false,
+            lastValueVisible: true,
+          });
+          activeSeries.push(t2108SeriesApi);
+
+          t2108SeriesApi.createPriceLine({
+            price: 80,
+            color: "rgba(239, 68, 68, 0.55)",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            lineVisible: true,
+            axisLabelVisible: true,
+            title: "",
+          });
+          t2108SeriesApi.createPriceLine({
+            price: 20,
+            color: "rgba(239, 68, 68, 0.55)",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            lineVisible: true,
+            axisLabelVisible: true,
+            title: "",
+          });
+          const t2108HoverLine = t2108SeriesApi.createPriceLine({
+            price: 0,
+            color: "#22d3ee",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            lineVisible: false,
+            axisLabelVisible: false,
+            title: "",
+          });
+          crosshairPriceLinesRef.current.set("t2108", t2108HoverLine);
+        }
+
         // 5. Panel: MACD (12, 26, 9)
         else if (panel.id === "macd") {
           const macdFormat = {
@@ -4690,6 +4820,14 @@ export function AvwapChart() {
           }
         }
 
+        // T2108 (US indices)
+        if (isUsIndex && showT2108) {
+          const t2108List = seriesRef.current.get("t2108") || [];
+          if (t2108List.length >= 1) {
+            t2108List[0].setData(t2108Series as any);
+          }
+        }
+
         // 5. MACD (12, 26, 9)
         if (showMacd && macdResult) {
           const macdSeriesList = seriesRef.current.get("macd") || [];
@@ -4779,7 +4917,7 @@ export function AvwapChart() {
       cleanup();
     if (isKojiroMode) return;
     };
-  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, isAssetSymbol, showMansfield, mansfieldResult, showVolume, showVixFix, volRatioMode, showAmount, amtRatioMode, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult, showMacro, selectedMacroDefs, macroAlignedMap, isKojiroMode]);
+  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, isAssetSymbol, isUsIndex, showT2108, t2108Series, t2108Map, showMansfield, mansfieldResult, showVolume, showVixFix, volRatioMode, showAmount, amtRatioMode, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult, showMacro, selectedMacroDefs, macroAlignedMap, isKojiroMode]);
 
   // Update dynamic visibility of optional lines without rebuilding charts
   useEffect(() => {
@@ -5772,6 +5910,20 @@ export function AvwapChart() {
           >
             ADX
           </button>
+          {isUsIndex && (
+            <button
+              type="button"
+              onClick={() => setShowT2108((prev) => !prev)}
+              className={`px-2.5 py-1 rounded-md border font-semibold transition-all ${
+                showT2108
+                  ? "bg-cyan-500/20 text-cyan-400 border-cyan-500/40 shadow-sm"
+                  : "bg-gray-800 text-gray-500 border-gray-700 hover:text-gray-300"
+              }`}
+              title="Stockbee MM US T2108 (% of stocks above 40SMA) 패널 표시 ON/OFF"
+            >
+              T2108
+            </button>
+          )}
           {/* Macro (macro.db) Line Panel Toggle & Picker */}
           <div className="relative inline-flex items-center">
             <button
@@ -7784,6 +7936,23 @@ export function AvwapChart() {
                 <span className="text-[9px] opacity-60">{expandedPanels.adx ? "▾" : "▸"}</span>
               </button>
               <div data-chart-id="adx" className="w-full" />
+            </div>
+          )}
+
+          {/* Panel: T2108 (US indices, stockbee_mm_us.db) */}
+          {isUsIndex && showT2108 && (
+            <div className={`w-full shrink-0 relative ${panelBgClass} ${showMacro ? `border-b ${panelBorderClass}` : ""}`}>
+              <div
+                className={`absolute top-1.5 left-3 z-10 flex items-center gap-1.5 text-[11px] font-bold px-2 py-0.5 rounded border ${
+                  isLight ? "bg-white/90 border-gray-300 text-gray-700 shadow-sm" : "bg-gray-900/60 border-gray-800 text-gray-400"
+                }`}
+              >
+                <span className="text-cyan-400 font-bold">T2108 (40MA %)</span>
+                {latestT2108 !== null && (
+                  <span className="font-mono text-[10px] text-cyan-300">{latestT2108.toFixed(2)}%</span>
+                )}
+              </div>
+              <div data-chart-id="t2108" className="w-full" />
             </div>
           )}
 

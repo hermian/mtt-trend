@@ -134,3 +134,43 @@ def test_stockbee_mm_missing_db(monkeypatch, tmp_path):
     assert res.status_code == 200
     assert res.json()["data"] == []
     assert res.json()["years"] == []
+
+
+def test_stockbee_mm_us_market(monkeypatch, tmp_path):
+    db_path = tmp_path / "stockbee_mm_us.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """
+        CREATE TABLE stockbee_mm_us (
+            date TEXT PRIMARY KEY,
+            bo_up REAL, bo_dn REAL,
+            five_d_r REAL, ten_d_r REAL,
+            q_up_25p REAL, q_dn_25p REAL,
+            m_up_25p REAL, m_dn_25p REAL,
+            m_up_50p REAL, m_dn_50p REAL,
+            d34_up_13p REAL, d34_dn_13p REAL,
+            stock_count REAL, t2108 REAL, sp500 REAL
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO stockbee_mm_us (
+            date, bo_up, bo_dn, five_d_r, ten_d_r,
+            q_up_25p, q_dn_25p, m_up_25p, m_dn_25p, m_up_50p, m_dn_50p,
+            d34_up_13p, d34_dn_13p, stock_count, t2108, sp500
+        ) VALUES ('2026-12-24', 130, 42, 1.45, 1.31, 1148, 1379, 180, 76, 30, 29, 1597, 1789, 6521, 39.5, 7430.93)
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("STOCKBEE_MM_US_DB_PATH", str(db_path))
+    res = client.get("/api/charts/stockbee-mm?market=us")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["years"] == [2026]
+    assert len(body["data"]) == 1
+    assert body["data"][0]["date"] == "2026-12-24"
+    assert body["data"][0]["bo_up"] == 130
+    assert body["data"][0]["kospi"] == 7430.93

@@ -20,6 +20,10 @@ if [ -d ".next/static" ]; then
 fi
 if [ -d "public" ]; then
   cp -rf public .next/standalone/ 2>/dev/null || true
+  if [ -f ".next/standalone/public/sw.js" ]; then
+    SW_VER="$(date +%Y%m%d%H%M%S)"
+    sed -i '' "s/mtt-static-v[0-9a-zA-Z_-]*/mtt-static-${SW_VER}/g; s/mtt-charts-api-v[0-9a-zA-Z_-]*/mtt-charts-api-${SW_VER}/g" .next/standalone/public/sw.js
+  fi
 fi
 
 exec node .next/standalone/server.js

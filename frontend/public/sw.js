@@ -1,6 +1,6 @@
 // Service Worker for MTT Trend PWA
-const CACHE_NAME = "mtt-static-v1";
-const API_CACHE_NAME = "mtt-charts-api-v1";
+const CACHE_NAME = "mtt-static-v4";
+const API_CACHE_NAME = "mtt-charts-api-v4";
 // 차트 응답은 최대 ~4MB 라 상한이 없으면 Cache Storage 가 무한히 커진다.
 const API_CACHE_MAX_ENTRIES = 12;
 

@@ -100,6 +100,9 @@ const MA_COLORS: Record<string, string> = {
   SMA_50: "#ef4444", // Red
   SMA_150: "#3b82f6", // Blue
   SMA_200: "#10b981", // Green
+  SMA_756: "#eab308", // Yellow (3Y)
+  SMA_156: "#eab308", // Yellow (3Y)
+  SMA_36: "#eab308", // Yellow (3Y)
   SMA_10: "#ef4444",
   SMA_20: "#f97316",
   SMA_30: "#3b82f6",
@@ -113,7 +116,7 @@ const MA_COLORS: Record<string, string> = {
   SMA_5: "#3b82f6",
 };
 
-export type AvwapMarket = "kospi" | "kosdaq" | "sp500" | "nasdaq100" | "dow" | "sox";
+export type AvwapMarket = "kospi" | "kosdaq" | "sp500" | "nasdaq100" | "dow" | "sox" | "usdkrw";
 
 export const MARKET_BUTTONS: { id: AvwapMarket; label: string }[] = [
   { id: "kospi", label: "KOSPI" },
@@ -122,6 +125,7 @@ export const MARKET_BUTTONS: { id: AvwapMarket; label: string }[] = [
   { id: "nasdaq100", label: "NDX" },
   { id: "dow", label: "DOW" },
   { id: "sox", label: "SOX" },
+  { id: "usdkrw", label: "USDKRW" },
 ];
 
 type KrMansfieldBenchmark = "kospi" | "kosdaq" | "sp500" | "nasdaq100" | "sox";
@@ -2069,6 +2073,7 @@ export function AvwapChart() {
 
     const scrollArea = containerRef.current;
     let onCustomWheel: (e: WheelEvent) => void;
+    let initRafId: number | null = null;
 
     const handleMouseLeave = () => {
       if (verticalGuideRef.current) {
@@ -4885,36 +4890,59 @@ export function AvwapChart() {
         }
 
         // Initial visible range (respect custom chartStartDate if set; mobile shows fewer bars to preserve IBD-style bar spacing)
-        const firstChart = chartsRef.current.values().next().value;
-        if (firstChart) {
+        let initRange: { from: number; to: number } | null = null;
+        if (chartsRef.current.size > 0) {
           const totalBars = pts.length;
           const customStart = chartStartDateRef.current;
+          const customEnd = chartEndDateRef.current;
+          const displayCount =
+            interval === "1D"
+              ? (isMobile ? 110 : 252)
+              : interval === "1W"
+              ? (isMobile ? 90 : 150)
+              : totalBars;
           let from: number;
+          let to: number;
           if (customStart) {
             const foundIdx = pts.findIndex((p) => (toChartTime(p.date) || p.date) >= customStart);
             from = foundIdx >= 0 ? foundIdx : Math.max(0, totalBars - 10);
+            if (customEnd) {
+              const endIdx = pts.findIndex((p) => (toChartTime(p.date) || p.date) >= customEnd);
+              to = endIdx >= 0 ? Math.min(totalBars + 5, endIdx + 5) : from + displayCount;
+            } else {
+              to = from + displayCount;
+            }
           } else {
-            const displayCount =
-              interval === "1D"
-                ? (isMobile ? 110 : 252)
-                : interval === "1W"
-                ? (isMobile ? 90 : 150)
-                : totalBars;
             from = Math.max(0, totalBars - displayCount);
-          }
-          let to = totalBars + 5;
-          const customEnd = chartEndDateRef.current;
-          if (customEnd) {
-            const endIdx = pts.findIndex((p) => (toChartTime(p.date) || p.date) >= customEnd);
-            if (endIdx >= 0) {
-              to = Math.min(totalBars + 5, endIdx + 5);
+            to = totalBars + 5;
+            if (customEnd) {
+              const endIdx = pts.findIndex((p) => (toChartTime(p.date) || p.date) >= customEnd);
+              if (endIdx >= 0) {
+                to = Math.min(totalBars + 5, endIdx + 5);
+              }
             }
           }
-          firstChart.timeScale().setVisibleLogicalRange({ from, to });
+          initRange = { from, to };
+          isSyncingRef.current = true;
+          chartsRef.current.forEach((c) => {
+            try {
+              c.timeScale().setVisibleLogicalRange(initRange!);
+            } catch {}
+          });
+          isSyncingRef.current = false;
         }
 
-        requestAnimationFrame(() => {
+        initRafId = requestAnimationFrame(() => {
           syncRightPriceScaleWidths();
+          if (initRange && chartsRef.current.size > 0) {
+            isSyncingRef.current = true;
+            chartsRef.current.forEach((c) => {
+              try {
+                c.timeScale().setVisibleLogicalRange(initRange!);
+              } catch {}
+            });
+            isSyncingRef.current = false;
+          }
         });
       }
     } catch (err) {
@@ -4922,6 +4950,7 @@ export function AvwapChart() {
     }
 
     return () => {
+      if (initRafId !== null) cancelAnimationFrame(initRafId);
       cleanup();
     if (isKojiroMode) return;
     };
@@ -5126,20 +5155,27 @@ export function AvwapChart() {
       const firstChart = chartsRef.current.values().next().value;
       if (!pts || pts.length === 0 || !firstChart) return;
       const totalBars = pts.length;
+      const displayCount =
+        interval === "1D"
+          ? (isMobile ? 110 : 252)
+          : interval === "1W"
+          ? (isMobile ? 90 : 150)
+          : totalBars;
       let from: number;
+      let to: number;
       if (nextStartDate) {
         const foundIdx = pts.findIndex((p) => (toChartTime(p.date) || p.date) >= nextStartDate);
         from = foundIdx >= 0 ? foundIdx : Math.max(0, totalBars - 10);
+        const curRange = firstChart.timeScale().getVisibleLogicalRange?.();
+        const currentSpan =
+          curRange && Number.isFinite(curRange.to - curRange.from) && curRange.to - curRange.from >= 10
+            ? curRange.to - curRange.from
+            : displayCount;
+        to = from + currentSpan;
       } else {
-        const displayCount =
-          interval === "1D"
-            ? (isMobile ? 110 : 252)
-            : interval === "1W"
-            ? (isMobile ? 90 : 150)
-            : totalBars;
         from = Math.max(0, totalBars - displayCount);
+        to = totalBars + 5;
       }
-      const to = totalBars + 5;
       isSyncingRef.current = true;
       chartsRef.current.forEach((c) => {
         try {
@@ -5279,7 +5315,7 @@ export function AvwapChart() {
         {/* Left: Market & Interval Selectors & Stock Search */}
         <div className="flex items-center gap-2.5 flex-wrap">
           {/* Market Toggle (Index mode) */}
-          <div className="inline-flex rounded-lg bg-gray-800/80 p-1 border border-gray-700">
+          <div className="inline-flex flex-wrap max-w-full rounded-lg bg-gray-800/80 p-1 border border-gray-700">
             {MARKET_BUTTONS.map((m) => {
               const isSelected = !symbol && market === m.id;
               return (

@@ -59,7 +59,7 @@ describe("Service Worker Caching Strategy", () => {
     };
     mockCaches = {
       open: vi.fn().mockResolvedValue(mockCache),
-      keys: vi.fn().mockResolvedValue(["old-cache", "mtt-static-v1"]),
+      keys: vi.fn().mockResolvedValue(["old-cache", "mtt-static-v4"]),
       delete: vi.fn().mockResolvedValue(true),
     };
     vi.stubGlobal("caches", mockCaches);
@@ -85,7 +85,7 @@ describe("Service Worker Caching Strategy", () => {
 
     const result = await getResponded();
     expect(await result.text()).toBe("cached-bundle");
-    expect(mockCaches.open).toHaveBeenCalledWith("mtt-static-v1");
+    expect(mockCaches.open).toHaveBeenCalledWith("mtt-static-v4");
     // 캐시 히트면 네트워크를 타지 않아야 한다
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -111,7 +111,7 @@ describe("Service Worker Caching Strategy", () => {
 
     const body = await (await getResponded()).json();
     expect(body.data).toBe("fresh-chart");
-    expect(mockCaches.open).toHaveBeenCalledWith("mtt-charts-api-v1");
+    expect(mockCaches.open).toHaveBeenCalledWith("mtt-charts-api-v4");
 
     // 캐시 기록은 waitUntil 로 미뤄지므로 응답 후 flush 한다
     await Promise.all(waited);

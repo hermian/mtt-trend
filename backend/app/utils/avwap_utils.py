@@ -24,19 +24,19 @@ logger = logging.getLogger(__name__)
 # Interval configuration matching kospi_avwap_plot.py
 INTERVAL_CONFIGS: Dict[str, Dict[str, Any]] = {
     "1D": {
-        "ta_indicators": [("EMA_5", 5, "ema"), ("EMA_10", 10, "ema"), ("EMA_21", 21, "ema"), ("SMA_50", 50, "sma"), ("SMA_150", 150, "sma"), ("SMA_200", 200, "sma")],
+        "ta_indicators": [("EMA_5", 5, "ema"), ("EMA_10", 10, "ema"), ("EMA_21", 21, "ema"), ("SMA_50", 50, "sma"), ("SMA_150", 150, "sma"), ("SMA_200", 200, "sma"), ("SMA_756", 756, "sma")],
         "vol_ma_length": 50,
         "bb_length": 75,
         "vwap_lookback": 252,
     },
     "1W": {
-        "ta_indicators": [("SMA_5", 5, "sma"), ("SMA_10", 10, "sma"), ("SMA_20", 20, "sma"), ("SMA_30", 30, "sma"), ("SMA_40", 40, "sma")],
+        "ta_indicators": [("SMA_5", 5, "sma"), ("SMA_10", 10, "sma"), ("SMA_20", 20, "sma"), ("SMA_30", 30, "sma"), ("SMA_40", 40, "sma"), ("SMA_156", 156, "sma")],
         "vol_ma_length": 10,
         "bb_length": 15,
         "vwap_lookback": 52,
     },
     "1M": {
-        "ta_indicators": [("SMA_6", 6, "sma"), ("SMA_12", 12, "sma"), ("SMA_24", 24, "sma")],
+        "ta_indicators": [("SMA_6", 6, "sma"), ("SMA_12", 12, "sma"), ("SMA_24", 24, "sma"), ("SMA_36", 36, "sma")],
         "vol_ma_length": 3,
         "bb_length": 15,
         "vwap_lookback": 12,
@@ -138,6 +138,8 @@ INDEX_MARKET_MAP: Dict[str, str] = {
     "dji": "dow30",
     "sox": "sox",
     "^sox": "sox",
+    "usdkrw": "usdkrw",
+    "usd/krw": "usdkrw",
 }
 
 INDEX_DISPLAY_NAMES: Dict[str, str] = {
@@ -147,6 +149,7 @@ INDEX_DISPLAY_NAMES: Dict[str, str] = {
     "nasdaq100": "NDX 지수",
     "dow30": "DOW 지수",
     "sox": "SOX 지수",
+    "usdkrw": "USD/KRW 환율",
 }
 
 INDEX_AMOUNT_UNITS: Dict[str, str] = {
@@ -156,6 +159,7 @@ INDEX_AMOUNT_UNITS: Dict[str, str] = {
     "nasdaq100": "조$",
     "dow30": "조$",
     "sox": "억$",
+    "usdkrw": "원",
 }
 
 ANCHOR_COLORS = [
@@ -313,12 +317,19 @@ def _load_index_raw_df(market_key: str) -> Optional[Tuple[pd.DataFrame, float]]:
         try:
             con = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True)
             try:
-                df = pd.read_sql_query(
-                    "SELECT date as Date, open as Open, high as High, low as Low, close as Close, volume as Volume, amount as Amount "
-                    "FROM index_ohlcv WHERE index_name = ? ORDER BY date",
-                    con,
-                    params=(market_key,)
-                )
+                if market_key == "usdkrw":
+                    df = pd.read_sql_query(
+                        "SELECT date as Date, usdkrw as Open, usdkrw as High, usdkrw as Low, usdkrw as Close, 0.0 as Volume, 0.0 as Amount "
+                        "FROM fx_rate WHERE usdkrw IS NOT NULL ORDER BY date",
+                        con,
+                    )
+                else:
+                    df = pd.read_sql_query(
+                        "SELECT date as Date, open as Open, high as High, low as Low, close as Close, volume as Volume, amount as Amount "
+                        "FROM index_ohlcv WHERE index_name = ? ORDER BY date",
+                        con,
+                        params=(market_key,)
+                    )
                 if not df.empty and market_key == "sox":
                     try:
                         # SOX 지수는 Yahoo Finance API에서 volume=0으로 제공되므로,

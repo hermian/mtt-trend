@@ -39,6 +39,10 @@ type CellTone =
   | "lightgreen"
   | "red"
   | "green"
+  | "us_pink"
+  | "us_green"
+  | "us_red"
+  | "us_strong_green"
   | "none";
 
 /** stockbee_mm.png / pandas styler와 동일한 CSS 색상 및 검은색 텍스트 */
@@ -48,7 +52,58 @@ const TONE_CLASS: Record<CellTone, string> = {
   lightgreen: "bg-[#90ee90] text-black",
   red: "bg-[#ff0000] text-black",
   green: "bg-[#008000] text-black",
+  us_pink: "bg-[#f4cccc] text-black",
+  us_green: "bg-[#00ff00] text-black",
+  us_red: "bg-[#e06666] text-black",
+  us_strong_green: "bg-[#339966] text-black",
 };
+
+/** 미국 Stockbee 원본 Google Sheet(2026) 조건부 서식 규칙 */
+function cellTonesUs(row: StockbeeMmRow): Record<string, CellTone> {
+  const tones: Record<string, CellTone> = {};
+  const boUp = row.bo_up ?? 0;
+  const boDn = row.bo_dn ?? 0;
+  const pairTone: CellTone = boDn > boUp ? "us_pink" : "us_green";
+  tones.bo_up = pairTone;
+  tones.bo_dn = pairTone;
+  if (boUp >= 300) tones.bo_up = "us_strong_green";
+  if (boDn >= 300) tones.bo_dn = "us_red";
+
+  const r5 = row.five_d_r;
+  if (r5 != null) {
+    if (r5 >= 2) tones.five_d_r = "us_green";
+    else if (r5 < 0.5) tones.five_d_r = "us_red";
+  }
+
+  const r10 = row.ten_d_r;
+  if (r10 != null) {
+    if (r10 >= 2) tones.ten_d_r = "us_green";
+    else if (r10 <= 0.5) tones.ten_d_r = "us_red";
+  }
+
+  const qTone: CellTone =
+    (row.q_dn_25p ?? 0) > (row.q_up_25p ?? 0) ? "us_red" : "us_green";
+  tones.q_up_25p = qTone;
+  tones.q_dn_25p = qTone;
+
+  const mTone: CellTone =
+    (row.m_dn_25p ?? 0) > (row.m_up_25p ?? 0) ? "us_red" : "us_green";
+  tones.m_up_25p = mTone;
+  tones.m_dn_25p = mTone;
+
+  if ((row.m_up_50p ?? 0) >= 20) tones.m_up_50p = "us_red";
+  if ((row.m_dn_50p ?? 0) >= 20) tones.m_dn_50p = "us_green";
+
+  const d34Tone: CellTone =
+    (row.d34_dn_13p ?? 0) > (row.d34_up_13p ?? 0) ? "us_red" : "us_green";
+  tones.d34_up_13p = d34Tone;
+  tones.d34_dn_13p = d34Tone;
+
+  if ((row.t2108 ?? 0) >= 80) tones.t2108 = "us_red";
+  else if ((row.t2108 ?? 100) < 20) tones.t2108 = "us_green";
+
+  return tones;
+}
 
 /** stockbee_mm_pl.style_mm_dataframe 과 동일 규칙 */
 function cellTones(row: StockbeeMmRow, strongThreshold = 150): Record<string, CellTone> {
@@ -252,10 +307,9 @@ const KoreaTable = memo(function KoreaTable({
 }) {
   const columns = useMemo(() => getColumns(market), [market]);
   const rowsWithTones = useMemo(() => {
-    const threshold = market === "us" ? 1000 : 150;
     return rows.map((row) => ({
       row,
-      tones: cellTones(row, threshold),
+      tones: market === "us" ? cellTonesUs(row) : cellTones(row),
     }));
   }, [rows, market]);
 

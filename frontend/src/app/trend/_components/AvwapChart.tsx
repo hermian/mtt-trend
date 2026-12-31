@@ -163,7 +163,70 @@ function toDimColor(hexOrRgb: string, alpha: number = 0.5): string {
 
 const EMPTY_DRAWINGS: ChartDrawingResponse[] = [];
 
-export function AvwapChart() {
+export type AvwapSplitLayout = "horizontal" | "vertical" | "none";
+
+export function getAvwapSplitLayout(viewportWidth: number): AvwapSplitLayout {
+  if (viewportWidth >= 800) return "horizontal";
+  if (viewportWidth >= 500) return "vertical";
+  return "none";
+}
+
+interface AvwapSplitSyncState {
+  market: AvwapMarket;
+  interval: "1W";
+  symbol: string | null;
+  searchCountry: "kr" | "us";
+  searchType: "stock" | "etf";
+  priceSource: KrPriceSource;
+  priceScaleMode: "log" | "linear";
+  chartType: "candle" | "hlc";
+  isKojiroMode: boolean;
+  ddPeriod: "52w" | "3y" | "all";
+  krBenchmarkChoice: KrMansfieldBenchmark;
+  chartStartDate: string;
+  chartEndDate: string;
+  showMdd: boolean;
+  showMansfield: boolean;
+  showVolume: boolean;
+  volRatioMode: boolean;
+  amtRatioMode: boolean;
+  showVixFix: boolean;
+  showAmount: boolean;
+  showRsi: boolean;
+  rsiPeriod: number;
+  showMacd: boolean;
+  showStoc: boolean;
+  showAtrM: boolean;
+  showAdx: boolean;
+  showT2108: boolean;
+  t2108RawByMarket: Partial<Record<"us" | "all", { date: string; value: number }[]>>;
+  selectedMacroIds: string[];
+  showVwap: boolean;
+  showHvwap: boolean;
+  showLvwap: boolean;
+  showBbUpper: boolean;
+  showHp: boolean;
+  showKhkLine: boolean;
+  showIchimoku: boolean;
+  ichimokuLines: IchimokuLineVisibility;
+  showSupertrend: boolean;
+  supertrendConfig: SupertrendConfig;
+  showDdFtd: boolean;
+  showVsa: boolean;
+  vsaConfig: VsaConfig;
+  enabledAnchors: Set<string>;
+  activeDrawingTool: ChartDrawingType | null;
+  drawingColor: string;
+  isPickerMode: boolean;
+  splitLayout: "horizontal" | "vertical";
+}
+
+export interface AvwapChartProps {
+  secondarySync?: AvwapSplitSyncState;
+}
+
+export function AvwapChart({ secondarySync }: AvwapChartProps = {}) {
+  const isSecondaryPane = Boolean(secondarySync);
   const searchParams = useSearchParams();
   const router = useRouter();
   const paramSymbol = searchParams?.get("symbol") || null;
@@ -174,11 +237,49 @@ export function AvwapChart() {
   const paramFrom = searchParams?.get("from") || null;
   const paramTo = searchParams?.get("to") || null;
 
-  const [market, setMarket] = useState<AvwapMarket>("kospi");
-  const [interval, setInterval] = useState<"1D" | "1W" | "1M" | "1Q" | "1Y">("1D");
-  const [symbol, setSymbol] = useState<string | null>(paramSymbol || null);
-  const [priceScaleMode, setPriceScaleMode] = useState<"log" | "linear">("log");
+  const [market, setMarket] = useState<AvwapMarket>(secondarySync?.market ?? "kospi");
+  const [selectedInterval, setSelectedInterval] = useState<"1D" | "1W" | "1M" | "1Q" | "1Y">("1D");
+  const [isSplitMode, setIsSplitMode] = useState<boolean>(() => {
+    if (isSecondaryPane) return false;
+    if (typeof window !== "undefined") {
+      try {
+        return localStorage.getItem("mtt_avwap_split_wd") === "true";
+      } catch {}
+    }
+    return false;
+  });
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1280
+  );
+  const availableSplitLayout = getAvwapSplitLayout(viewportWidth);
+  const splitLayout: AvwapSplitLayout =
+    isSecondaryPane || !isSplitMode ? "none" : availableSplitLayout;
+  const isSplitActive = splitLayout !== "none";
+  const isHorizontalSplit =
+    splitLayout === "horizontal" || secondarySync?.splitLayout === "horizontal";
+  const interval: "1D" | "1W" | "1M" | "1Q" | "1Y" = secondarySync
+    ? secondarySync.interval
+    : isSplitActive
+      ? "1D"
+      : selectedInterval;
+  const toggleSplitMode = useCallback(() => {
+    setIsSplitMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("mtt_avwap_split_wd", String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const [symbol, setSymbol] = useState<string | null>(
+    secondarySync ? secondarySync.symbol : paramSymbol || null
+  );
+  const [priceScaleMode, setPriceScaleMode] = useState<"log" | "linear">(
+    secondarySync?.priceScaleMode ?? "log"
+  );
   const [chartType, setChartType] = useState<"candle" | "hlc">(() => {
+    if (secondarySync) return secondarySync.chartType;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_chart_type");
@@ -189,6 +290,7 @@ export function AvwapChart() {
   });
   const isLight = chartType === "hlc";
   const [isKojiroMode, setIsKojiroMode] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.isKojiroMode;
     if (typeof window !== "undefined") {
       try {
         return localStorage.getItem("mtt_kojiro_mode") === "true";
@@ -196,20 +298,29 @@ export function AvwapChart() {
     }
     return false;
   });
-  const [ddPeriod, setDdPeriod] = useState<"52w" | "3y" | "all">("52w");
+  const [ddPeriod, setDdPeriod] = useState<"52w" | "3y" | "all">(
+    secondarySync?.ddPeriod ?? "52w"
+  );
 
   // Stock Search state
   const [searchCountry, setSearchCountry] = useState<"kr" | "us">(
-    paramCountry === "us" || paramMarket === "us_etf" || paramMarket === "us" ? "us" : "kr"
+    secondarySync?.searchCountry ??
+      (paramCountry === "us" || paramMarket === "us_etf" || paramMarket === "us" ? "us" : "kr")
   );
   const [searchType, setSearchType] = useState<"stock" | "etf">(
-    paramType === "etf" || paramMarket === "etf" || paramMarket === "us_etf" ? "etf" : "stock"
+    secondarySync?.searchType ??
+      (paramType === "etf" || paramMarket === "etf" || paramMarket === "us_etf" ? "etf" : "stock")
   );
   const [searchQuery, setSearchQuery] = useState(
-    paramSymbol ? (paramName ? `${paramName} (${paramSymbol})` : paramSymbol) : ""
+    !isSecondaryPane && paramSymbol
+      ? paramName
+        ? `${paramName} (${paramSymbol})`
+        : paramSymbol
+      : ""
   );
 
   useEffect(() => {
+    if (isSecondaryPane) return;
     if (paramSymbol) {
       setSymbol(paramSymbol);
       if (paramType === "etf" || paramMarket === "etf" || paramMarket === "us_etf") {
@@ -230,7 +341,7 @@ export function AvwapChart() {
     if (paramTo) {
       setChartEndDate(paramTo);
     }
-  }, [paramSymbol, paramName, paramType, paramCountry, paramMarket, paramFrom, paramTo]);
+  }, [isSecondaryPane, paramSymbol, paramName, paramType, paramCountry, paramMarket, paramFrom, paramTo]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState<number>(-1);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -239,7 +350,7 @@ export function AvwapChart() {
 
   const debouncedSearchQuery = useDebounce(searchQuery, 150);
   const { data: searchResults, isLoading: isSearching } = useStockSearch(
-    debouncedSearchQuery,
+    isSecondaryPane ? "" : debouncedSearchQuery,
     searchType,
     searchCountry
   );
@@ -251,6 +362,7 @@ export function AvwapChart() {
       : market
     : market;
   const [showMansfield, setShowMansfield] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showMansfield;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_mansfield_enabled");
@@ -259,8 +371,11 @@ export function AvwapChart() {
     }
     return true;
   });
-  const [krBenchmarkChoice, setKrBenchmarkChoice] = useState<KrMansfieldBenchmark>("kospi");
+  const [krBenchmarkChoice, setKrBenchmarkChoice] = useState<KrMansfieldBenchmark>(
+    secondarySync?.krBenchmarkChoice ?? "kospi"
+  );
   const [priceSource, setPriceSource] = useState<KrPriceSource>(() => {
+    if (secondarySync) return secondarySync.priceSource;
     if (typeof window !== "undefined") {
       try {
         if (localStorage.getItem("mtt_avwap_kr_source") === "marcap") return "marcap";
@@ -290,13 +405,13 @@ export function AvwapChart() {
         ? "all"
         : null;
   const hasT2108 = t2108SourceMarket !== null;
-  const [showT2108, setShowT2108] = useState(true);
+  const [showT2108, setShowT2108] = useState(secondarySync?.showT2108 ?? true);
   const [t2108RawByMarket, setT2108RawByMarket] = useState<
     Partial<Record<"us" | "all", { date: string; value: number }[]>>
-  >({});
+  >(() => secondarySync?.t2108RawByMarket ?? {});
 
   useEffect(() => {
-    if (!t2108SourceMarket || !showT2108 || t2108RawByMarket[t2108SourceMarket]?.length) return;
+    if (isSecondaryPane || !t2108SourceMarket || !showT2108 || t2108RawByMarket[t2108SourceMarket]?.length) return;
     let cancelled = false;
     api
       .getStockbeeMm({ market: t2108SourceMarket, all: true })
@@ -312,7 +427,7 @@ export function AvwapChart() {
     return () => {
       cancelled = true;
     };
-  }, [t2108SourceMarket, showT2108, t2108RawByMarket]);
+  }, [isSecondaryPane, t2108SourceMarket, showT2108, t2108RawByMarket]);
   const rawAssetMarket = (chartData?.market || "").toUpperCase();
   const isUsAsset = ["NASDAQ", "NYSE", "AMEX", "US", "US_ETF", "ETF_US"].includes(rawAssetMarket);
   const effectiveBenchmark: KrMansfieldBenchmark = isUsAsset
@@ -329,13 +444,16 @@ export function AvwapChart() {
   // Hover 및 검색 자동완성 시 백그라운드 사전 페칭 (체감 지연 0ms화)
   const prefetchTarget = useCallback(
     (targetMarket: string, targetSymbol?: string | null) => {
-      queryClient.prefetchQuery({
-        queryKey: ["avwapChart", targetMarket, interval, targetSymbol || "", priceSource],
-        queryFn: () => api.getAvwapChartData(targetMarket, interval, targetSymbol, priceSource),
-        staleTime: 60 * 1000,
-      });
+      const intervalsToPrefetch = isSplitActive ? (["1D", "1W"] as const) : ([interval] as const);
+      for (const intv of intervalsToPrefetch) {
+        queryClient.prefetchQuery({
+          queryKey: ["avwapChart", targetMarket, intv, targetSymbol || "", priceSource],
+          queryFn: () => api.getAvwapChartData(targetMarket, intv, targetSymbol, priceSource),
+          staleTime: 60 * 1000,
+        });
+      }
     },
-    [queryClient, interval, priceSource]
+    [queryClient, interval, isSplitActive, priceSource]
   );
 
   // 마우스가 드롭다운 행 위를 스치기만 해도 요청이 나가면, 30행을 훑는 것만으로
@@ -369,8 +487,10 @@ export function AvwapChart() {
 
   useEffect(() => {
     const checkMobile = () => {
+      const width = window.innerWidth;
+      setViewportWidth(width);
       const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-      const isMobileWidth = window.innerWidth < 768;
+      const isMobileWidth = width < 768;
       setIsMobile(isMobileUA || isMobileWidth);
     };
     checkMobile();
@@ -379,13 +499,14 @@ export function AvwapChart() {
   }, []);
 
   // Toggle state for base vwap, hvwap, lvwap, bb_upper, hp, supertrend, and individual anchor dates
-  const [showVwap, setShowVwap] = useState(true);
-  const [showHvwap, setShowHvwap] = useState(false);
-  const [showLvwap, setShowLvwap] = useState(true);
-  const [showBbUpper, setShowBbUpper] = useState(false);
-  const [showHp, setShowHp] = useState(false);
-  const [showAmount, setShowAmount] = useState(false);
+  const [showVwap, setShowVwap] = useState(secondarySync?.showVwap ?? true);
+  const [showHvwap, setShowHvwap] = useState(secondarySync?.showHvwap ?? false);
+  const [showLvwap, setShowLvwap] = useState(secondarySync?.showLvwap ?? true);
+  const [showBbUpper, setShowBbUpper] = useState(secondarySync?.showBbUpper ?? false);
+  const [showHp, setShowHp] = useState(secondarySync?.showHp ?? false);
+  const [showAmount, setShowAmount] = useState(secondarySync?.showAmount ?? false);
   const [showRsi, setShowRsi] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showRsi;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_rsi_enabled");
@@ -395,6 +516,7 @@ export function AvwapChart() {
     return true;
   });
   const [rsiPeriod, setRsiPeriod] = useState<number>(() => {
+    if (secondarySync) return secondarySync.rsiPeriod;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_rsi_period");
@@ -407,16 +529,21 @@ export function AvwapChart() {
     return 4;
   });
   const [showRsiPopover, setShowRsiPopover] = useState(false);
-  const [chartStartDate, setChartStartDate] = useState<string>(paramFrom || "");
-  const chartStartDateRef = useRef<string>(paramFrom || "");
+  const [chartStartDate, setChartStartDate] = useState<string>(
+    secondarySync?.chartStartDate ?? (paramFrom || "")
+  );
+  const chartStartDateRef = useRef<string>(secondarySync?.chartStartDate ?? (paramFrom || ""));
   chartStartDateRef.current = chartStartDate;
-  const [chartEndDate, setChartEndDate] = useState<string>(paramTo || "");
-  const chartEndDateRef = useRef<string>(paramTo || "");
+  const [chartEndDate, setChartEndDate] = useState<string>(
+    secondarySync?.chartEndDate ?? (paramTo || "")
+  );
+  const chartEndDateRef = useRef<string>(secondarySync?.chartEndDate ?? (paramTo || ""));
   chartEndDateRef.current = chartEndDate;
   const [showStartDatePopover, setShowStartDatePopover] = useState(false);
-  const [showMacd, setShowMacd] = useState(true);
-  const [showStoc, setShowStoc] = useState(true);
+  const [showMacd, setShowMacd] = useState(secondarySync?.showMacd ?? true);
+  const [showStoc, setShowStoc] = useState(secondarySync?.showStoc ?? true);
   const [showMdd, setShowMdd] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showMdd;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_mdd_enabled");
@@ -426,6 +553,7 @@ export function AvwapChart() {
     return true;
   });
   const [showVolume, setShowVolume] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showVolume;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_volume_enabled");
@@ -435,6 +563,7 @@ export function AvwapChart() {
     return true;
   });
   const [volRatioMode, setVolRatioMode] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.volRatioMode;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_vol_ratio_mode");
@@ -444,6 +573,7 @@ export function AvwapChart() {
     return true;
   });
   const [amtRatioMode, setAmtRatioMode] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.amtRatioMode;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_amt_ratio_mode");
@@ -471,6 +601,7 @@ export function AvwapChart() {
     });
   }, []);
   const [showVixFix, setShowVixFix] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showVixFix;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_vix_fix_enabled");
@@ -480,6 +611,7 @@ export function AvwapChart() {
     return true;
   });
   const [showAtrM, setShowAtrM] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showAtrM;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_atr_m_enabled");
@@ -489,6 +621,7 @@ export function AvwapChart() {
     return true;
   });
   const [showAdx, setShowAdx] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showAdx;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_adx_enabled");
@@ -498,6 +631,7 @@ export function AvwapChart() {
     return true;
   });
   const [selectedMacroIds, setSelectedMacroIds] = useState<string[]>(() => {
+    if (secondarySync) return secondarySync.selectedMacroIds;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_avwap_macro_ids");
@@ -529,6 +663,7 @@ export function AvwapChart() {
   const showMacro = selectedMacroDefs.length > 0;
   const isKospi = market === "kospi" && !symbol;
   const [showKhkLine, setShowKhkLine] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showKhkLine;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_khk_line_enabled");
@@ -538,6 +673,7 @@ export function AvwapChart() {
     return true;
   });
   const [showIchimoku, setShowIchimoku] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showIchimoku;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_ichimoku_enabled");
@@ -547,6 +683,7 @@ export function AvwapChart() {
     return false;
   });
   const [ichimokuLines, setIchimokuLines] = useState<IchimokuLineVisibility>(() => {
+    if (secondarySync) return secondarySync.ichimokuLines;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_ichimoku_lines");
@@ -571,6 +708,7 @@ export function AvwapChart() {
     });
   }, []);
   const [showSupertrend, setShowSupertrend] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showSupertrend;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_supertrend_enabled");
@@ -580,6 +718,7 @@ export function AvwapChart() {
     return false;
   });
   const [supertrendConfig, setSupertrendConfig] = useState<SupertrendConfig>(() => {
+    if (secondarySync) return secondarySync.supertrendConfig;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_supertrend_config");
@@ -590,6 +729,7 @@ export function AvwapChart() {
   });
   const [showSupertrendPopover, setShowSupertrendPopover] = useState(false);
   const [showDdFtd, setShowDdFtd] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showDdFtd;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_dd_ftd_enabled");
@@ -599,6 +739,7 @@ export function AvwapChart() {
     return true;
   });
   const [showVsa, setShowVsa] = useState<boolean>(() => {
+    if (secondarySync) return secondarySync.showVsa;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_vsa_enabled");
@@ -608,6 +749,7 @@ export function AvwapChart() {
     return true;
   });
   const [vsaConfig, setVsaConfig] = useState<VsaConfig>(() => {
+    if (secondarySync) return secondarySync.vsaConfig;
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("mtt_vsa_config");
@@ -665,7 +807,9 @@ export function AvwapChart() {
     [hiddenMaKeys]
   );
 
-  const [enabledAnchors, setEnabledAnchors] = useState<Set<string>>(new Set());
+  const [enabledAnchors, setEnabledAnchors] = useState<Set<string>>(
+    () => new Set(secondarySync?.enabledAnchors ?? [])
+  );
   const enabledAnchorsRef = useRef<Set<string>>(new Set());
   const showLinesRef = useRef({
     vwap: showVwap,
@@ -719,15 +863,21 @@ export function AvwapChart() {
   const candleMarkersRef = useRef<any>(null);
 
   // Click-to-Anchor Picker Mode
-  const [isPickerMode, setIsPickerMode] = useState(false);
+  const [isPickerMode, setIsPickerMode] = useState(secondarySync?.isPickerMode ?? false);
   const [pickerDate, setPickerDate] = useState<string | null>(null);
-  const isPickerModeRef = useRef(false);
+  const isPickerModeRef = useRef(secondarySync?.isPickerMode ?? false);
 
   // Chart Drawings & Collapsible Text Notes state
-  const [activeDrawingTool, setActiveDrawingTool] = useState<ChartDrawingType | null>(null);
-  const activeDrawingToolRef = useRef<ChartDrawingType | null>(null);
-  const [drawingColor, setDrawingColor] = useState<string>("#38bdf8");
-  const drawingColorRef = useRef<string>("#38bdf8");
+  const [activeDrawingTool, setActiveDrawingTool] = useState<ChartDrawingType | null>(
+    secondarySync?.activeDrawingTool ?? null
+  );
+  const activeDrawingToolRef = useRef<ChartDrawingType | null>(
+    secondarySync?.activeDrawingTool ?? null
+  );
+  const [drawingColor, setDrawingColor] = useState<string>(
+    secondarySync?.drawingColor ?? "#38bdf8"
+  );
+  const drawingColorRef = useRef<string>(secondarySync?.drawingColor ?? "#38bdf8");
   const [draftDrawingPoints, setDraftDrawingPoints] = useState<ChartDrawingPoint[]>([]);
   const draftDrawingPointsRef = useRef<ChartDrawingPoint[]>([]);
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
@@ -789,6 +939,7 @@ export function AvwapChart() {
 
   // Close search dropdown on click outside
   useEffect(() => {
+    if (isSecondaryPane) return;
     const handleClickOutside = (e: MouseEvent) => {
       if (
         dropdownRef.current &&
@@ -801,15 +952,17 @@ export function AvwapChart() {
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+  }, [isSecondaryPane]);
 
   // Initialize enabled anchors when market/symbol/interval changes (default disabled)
   useEffect(() => {
+    if (isSecondaryPane) return;
     setEnabledAnchors(new Set());
-  }, [chartData?.market, chartData?.symbol, chartData?.interval]);
+  }, [isSecondaryPane, chartData?.market, chartData?.symbol, chartData?.interval]);
 
   // Ensure newly added custom anchors are automatically enabled
   useEffect(() => {
+    if (isSecondaryPane) return;
     if (chartData?.anchors) {
       setEnabledAnchors((prev) => {
         const customAnchors = chartData.anchors.filter(
@@ -1563,7 +1716,7 @@ export function AvwapChart() {
   const { data: dailyFocusStatus } = useQuery({
     queryKey: ["dailyFocus", activeSymbolCode],
     queryFn: () => api.checkDailyFocus(activeSymbolCode!),
-    enabled: !!activeSymbolCode,
+    enabled: !isSecondaryPane && !!activeSymbolCode,
     staleTime: 30 * 1000,
   });
   const [isAddingDailyFocus, setIsAddingDailyFocus] = useState(false);
@@ -2751,7 +2904,7 @@ export function AvwapChart() {
                               ? { top: 0.08, bottom: 0.08 }
                               : { top: 0.05, bottom: 0.05 },
             autoScale: true,
-            minimumWidth: 95,
+            minimumWidth: isHorizontalSplit && isMobile ? 72 : 95,
             mode: panel.id === "main"
               ? (priceScaleMode === "log" ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal)
               : PriceScaleMode.Normal,
@@ -4897,9 +5050,9 @@ export function AvwapChart() {
           const customEnd = chartEndDateRef.current;
           const displayCount =
             interval === "1D"
-              ? (isMobile ? 110 : 252)
+              ? (isMobile ? 110 : isHorizontalSplit ? 150 : 252)
               : interval === "1W"
-              ? (isMobile ? 90 : 150)
+              ? (isMobile ? 90 : isHorizontalSplit ? 110 : 150)
               : totalBars;
           let from: number;
           let to: number;
@@ -4954,7 +5107,7 @@ export function AvwapChart() {
       cleanup();
     if (isKojiroMode) return;
     };
-  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, showMdd, isAssetSymbol, hasT2108, showT2108, t2108Series, t2108Map, showMansfield, mansfieldResult, showVolume, showVixFix, volRatioMode, showAmount, amtRatioMode, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult, showMacro, selectedMacroDefs, macroAlignedMap, isKojiroMode]);
+  }, [chartData, chartType, interval, market, symbol, isEokUnit, isMobile, isHorizontalSplit, showMdd, isAssetSymbol, hasT2108, showT2108, t2108Series, t2108Map, showMansfield, mansfieldResult, showVolume, showVixFix, volRatioMode, showAmount, amtRatioMode, showRsi, rsiResult, rsiPeriod, showMacd, macdResult, showStoc, stochResult, showAtrM, atrMResult, showAdx, adxResult, showMacro, selectedMacroDefs, macroAlignedMap, isKojiroMode]);
 
   // Update dynamic visibility of optional lines without rebuilding charts
   useEffect(() => {
@@ -5157,9 +5310,9 @@ export function AvwapChart() {
       const totalBars = pts.length;
       const displayCount =
         interval === "1D"
-          ? (isMobile ? 110 : 252)
+          ? (isMobile ? 110 : isHorizontalSplit ? 150 : 252)
           : interval === "1W"
-          ? (isMobile ? 90 : 150)
+          ? (isMobile ? 90 : isHorizontalSplit ? 110 : 150)
           : totalBars;
       let from: number;
       let to: number;
@@ -5185,8 +5338,164 @@ export function AvwapChart() {
       });
       isSyncingRef.current = false;
     },
-    [chartData?.points, interval, isMobile]
+    [chartData?.points, interval, isMobile, isHorizontalSplit]
   );
+
+  // Secondary split pane (주봉) receives synchronized target/indicator state from primary pane
+  const applyChartStartDateRef = useRef(applyChartStartDate);
+  applyChartStartDateRef.current = applyChartStartDate;
+
+  useEffect(() => {
+    if (!secondarySync) return;
+    setMarket(secondarySync.market);
+    setSymbol(secondarySync.symbol);
+    setSearchCountry(secondarySync.searchCountry);
+    setSearchType(secondarySync.searchType);
+    setPriceSource(secondarySync.priceSource);
+    setPriceScaleMode(secondarySync.priceScaleMode);
+    setChartType(secondarySync.chartType);
+    setIsKojiroMode(secondarySync.isKojiroMode);
+    setDdPeriod(secondarySync.ddPeriod);
+    setKrBenchmarkChoice(secondarySync.krBenchmarkChoice);
+    setChartEndDate(secondarySync.chartEndDate);
+    if (secondarySync.chartStartDate !== chartStartDateRef.current) {
+      applyChartStartDateRef.current(secondarySync.chartStartDate);
+    }
+    setShowMdd(secondarySync.showMdd);
+    setShowMansfield(secondarySync.showMansfield);
+    setShowVolume(secondarySync.showVolume);
+    setVolRatioMode(secondarySync.volRatioMode);
+    setAmtRatioMode(secondarySync.amtRatioMode);
+    setShowVixFix(secondarySync.showVixFix);
+    setShowAmount(secondarySync.showAmount);
+    setShowRsi(secondarySync.showRsi);
+    setRsiPeriod(secondarySync.rsiPeriod);
+    setShowMacd(secondarySync.showMacd);
+    setShowStoc(secondarySync.showStoc);
+    setShowAtrM(secondarySync.showAtrM);
+    setShowAdx(secondarySync.showAdx);
+    setShowT2108(secondarySync.showT2108);
+    setT2108RawByMarket(secondarySync.t2108RawByMarket);
+    setSelectedMacroIds(secondarySync.selectedMacroIds);
+    setShowVwap(secondarySync.showVwap);
+    setShowHvwap(secondarySync.showHvwap);
+    setShowLvwap(secondarySync.showLvwap);
+    setShowBbUpper(secondarySync.showBbUpper);
+    setShowHp(secondarySync.showHp);
+    setShowKhkLine(secondarySync.showKhkLine);
+    setShowIchimoku(secondarySync.showIchimoku);
+    setIchimokuLines(secondarySync.ichimokuLines);
+    setShowSupertrend(secondarySync.showSupertrend);
+    setSupertrendConfig(secondarySync.supertrendConfig);
+    setShowDdFtd(secondarySync.showDdFtd);
+    setShowVsa(secondarySync.showVsa);
+    setVsaConfig(secondarySync.vsaConfig);
+    setEnabledAnchors(new Set(secondarySync.enabledAnchors));
+    setActiveDrawingTool(secondarySync.activeDrawingTool);
+    setDrawingColor(secondarySync.drawingColor);
+    setIsPickerMode(secondarySync.isPickerMode);
+  }, [secondarySync]);
+
+  const secondarySyncForWeekly = useMemo<AvwapSplitSyncState | undefined>(() => {
+    if (isSecondaryPane || splitLayout === "none") return undefined;
+    return {
+      market,
+      interval: "1W",
+      symbol,
+      searchCountry,
+      searchType,
+      priceSource,
+      priceScaleMode,
+      chartType,
+      isKojiroMode,
+      ddPeriod,
+      krBenchmarkChoice,
+      chartStartDate,
+      chartEndDate,
+      showMdd,
+      showMansfield,
+      showVolume,
+      volRatioMode,
+      amtRatioMode,
+      showVixFix,
+      showAmount,
+      showRsi,
+      rsiPeriod,
+      showMacd,
+      showStoc,
+      showAtrM,
+      showAdx,
+      showT2108,
+      t2108RawByMarket,
+      selectedMacroIds,
+      showVwap,
+      showHvwap,
+      showLvwap,
+      showBbUpper,
+      showHp,
+      showKhkLine,
+      showIchimoku,
+      ichimokuLines,
+      showSupertrend,
+      supertrendConfig,
+      showDdFtd,
+      showVsa,
+      vsaConfig,
+      enabledAnchors,
+      activeDrawingTool,
+      drawingColor,
+      isPickerMode,
+      splitLayout,
+    };
+  }, [
+    isSecondaryPane,
+    splitLayout,
+    market,
+    symbol,
+    searchCountry,
+    searchType,
+    priceSource,
+    priceScaleMode,
+    chartType,
+    isKojiroMode,
+    ddPeriod,
+    krBenchmarkChoice,
+    chartStartDate,
+    chartEndDate,
+    showMdd,
+    showMansfield,
+    showVolume,
+    volRatioMode,
+    amtRatioMode,
+    showVixFix,
+    showAmount,
+    showRsi,
+    rsiPeriod,
+    showMacd,
+    showStoc,
+    showAtrM,
+    showAdx,
+    showT2108,
+    t2108RawByMarket,
+    selectedMacroIds,
+    showVwap,
+    showHvwap,
+    showLvwap,
+    showBbUpper,
+    showHp,
+    showKhkLine,
+    showIchimoku,
+    ichimokuLines,
+    showSupertrend,
+    supertrendConfig,
+    showDdFtd,
+    showVsa,
+    vsaConfig,
+    enabledAnchors,
+    activeDrawingTool,
+    drawingColor,
+    isPickerMode,
+  ]);
 
   const handleCloseStartDatePopover = useCallback(() => {
     setShowStartDatePopover(false);
@@ -5309,7 +5618,9 @@ export function AvwapChart() {
   const panelBorderClass = isLight ? "border-gray-200" : "border-gray-800";
 
   return (
-    <div className="flex flex-col h-full bg-gray-950 text-white select-none">
+    <div className={isSecondaryPane ? "flex flex-col flex-1 min-w-0 bg-gray-950 text-white select-none" : "flex flex-col h-full bg-gray-950 text-white select-none"}>
+      {!isSecondaryPane && (
+        <>
       {/* ── 1. Top Control Bar ── */}
       <div className="bg-gray-900/80 border-b border-gray-800 p-3 flex flex-wrap items-center justify-between gap-3 backdrop-blur-md sticky top-0 z-20">
         {/* Left: Market & Interval Selectors & Stock Search */}
@@ -5592,7 +5903,7 @@ export function AvwapChart() {
 
 
           {/* Interval Toggle */}
-          <div className="inline-flex rounded-lg bg-gray-800/80 p-1 border border-gray-700">
+          <div className="inline-flex items-center rounded-lg bg-gray-800/80 p-1 border border-gray-700">
             {[
               { id: "1D", label: "D" },
               { id: "1W", label: "W" },
@@ -5602,9 +5913,17 @@ export function AvwapChart() {
             ].map((it) => (
               <button
                 key={it.id}
-                onClick={() => setInterval(it.id as any)}
+                onClick={() => {
+                  setSelectedInterval(it.id as any);
+                  if (isSplitMode) {
+                    setIsSplitMode(false);
+                    try {
+                      localStorage.setItem("mtt_avwap_split_wd", "false");
+                    } catch {}
+                  }
+                }}
                 className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all ${
-                  interval === it.id
+                  !isSplitActive && selectedInterval === it.id
                     ? "bg-emerald-600 text-white shadow-md"
                     : "text-gray-400 hover:text-white"
                 }`}
@@ -5612,6 +5931,29 @@ export function AvwapChart() {
                 {it.label}
               </button>
             ))}
+            <div className="w-px h-4 bg-gray-700 mx-0.5" />
+            <button
+              type="button"
+              onClick={toggleSplitMode}
+              disabled={availableSplitLayout === "none"}
+              data-testid="avwap-split-toggle"
+              title={
+                availableSplitLayout === "none"
+                  ? "화면 너비 500px 이상(PC · 폴더블 펼침)에서 주봉·일봉 분할 지원"
+                  : availableSplitLayout === "vertical"
+                  ? "주봉(상) + 일봉(하) 2분할 보기 (가로 ≥800px에서 좌우 분할)"
+                  : "주봉(좌) + 일봉(우) 가로 2분할 보기"
+              }
+              className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all ${
+                availableSplitLayout === "none"
+                  ? "text-gray-600 cursor-not-allowed"
+                  : isSplitActive
+                  ? "bg-cyan-600 text-white shadow-md"
+                  : "text-gray-400 hover:text-white"
+              }`}
+            >
+              W|D
+            </button>
           </div>
 
           {/* KR Stock Price DB Toggle (stock_price 우선, 없으면 백엔드 fallback) */}
@@ -6683,7 +7025,54 @@ export function AvwapChart() {
         onAddCustomAnchor={handleAddCustomAnchor}
         onResetToDefaults={handleResetToDefaults}
       />
+        </>
+      )}
 
+      <div
+        data-testid={!isSecondaryPane && isSplitActive ? "avwap-split-container" : undefined}
+        data-split-layout={!isSecondaryPane ? splitLayout : undefined}
+        className={
+          !isSecondaryPane && isSplitActive
+            ? splitLayout === "horizontal"
+              ? "flex-1 grid grid-cols-2 min-w-0 divide-x divide-gray-800"
+              : "flex-1 flex flex-col min-w-0 divide-y-2 divide-emerald-700/50"
+            : "flex-1 flex flex-col min-w-0"
+        }
+      >
+        {!isSecondaryPane && isSplitActive && secondarySyncForWeekly && (
+          <div key="weekly-pane" data-testid="avwap-split-pane-weekly" className="min-w-0 flex flex-col">
+            <MemoizedAvwapChart secondarySync={secondarySyncForWeekly} />
+          </div>
+        )}
+        <div
+          key="primary-pane"
+          data-testid={!isSecondaryPane && isSplitActive ? "avwap-split-pane-daily" : undefined}
+          className="min-w-0 flex-1 flex flex-col"
+        >
+          {(isSecondaryPane || isSplitActive) && (
+            <div
+              className={`h-6 px-3 flex items-center justify-between text-[11px] font-bold border-b shrink-0 ${
+                isLight
+                  ? isSecondaryPane
+                    ? "bg-sky-50 border-gray-300 text-sky-700"
+                    : "bg-emerald-50 border-gray-300 text-emerald-700"
+                  : isSecondaryPane
+                  ? "bg-sky-950/30 border-gray-800 text-sky-300"
+                  : "bg-emerald-950/30 border-gray-800 text-emerald-300"
+              }`}
+            >
+              <span>{isSecondaryPane ? "주봉 (1W)" : "일봉 (1D)"}</span>
+              <span className="text-[10px] font-normal text-gray-500">
+                {isSecondaryPane
+                  ? isHorizontalSplit
+                    ? "좌측 · 중기 추세"
+                    : "상단 · 중기 추세"
+                  : isHorizontalSplit
+                  ? "우측 · 세부 타점"
+                  : "하단 · 세부 타점"}
+              </span>
+            </div>
+          )}
 
       {/* ── 3. Realtime Status / HUD Header ── */}
       <div className="relative">
@@ -8037,8 +8426,12 @@ export function AvwapChart() {
         </div>
         )}
       </div>
+        </div>
+      </div>
     </div>
   );
 }
+
+const MemoizedAvwapChart = React.memo(AvwapChart);
 
 export default AvwapChart;

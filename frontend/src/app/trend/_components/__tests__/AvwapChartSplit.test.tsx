@@ -195,6 +195,12 @@ describe("AvwapChart W|D Split View", () => {
 
     renderWithClient(<AvwapChart />);
 
+    // Folded (360px): toolbar group starts collapsed; expand to inspect W|D toggle
+    expect(screen.queryByTestId("avwap-toolbar-collapsible")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("avwap-toolbar-toggle"));
+    expect(screen.getByTestId("avwap-toolbar-collapsible")).toBeInTheDocument();
+    expect(localStorage.getItem("mtt_avwap_toolbar_expanded")).toBe("true");
+
     // Folded (360px): falls back to single view and disables W|D toggle
     expect(screen.getByTestId("avwap-split-toggle")).toBeDisabled();
     expect(screen.queryByTestId("avwap-split-container")).not.toBeInTheDocument();

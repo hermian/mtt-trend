@@ -1670,6 +1670,26 @@ export function AvwapChart({ secondarySync }: AvwapChartProps = {}) {
     }
     return false;
   });
+  const [isToolbarExpanded, setIsToolbarExpanded] = useState<boolean>(() => {
+    if (isSecondaryPane) return false;
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_avwap_toolbar_expanded");
+        if (saved !== null) return saved === "true";
+      } catch {}
+      return window.innerWidth >= 768;
+    }
+    return true;
+  });
+  const toggleToolbarExpanded = useCallback(() => {
+    setIsToolbarExpanded((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("mtt_avwap_toolbar_expanded", String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
   const toggleWatchlistOpen = useCallback(() => {
     setIsWatchlistOpen((prev) => {
       const next = !prev;
@@ -5707,9 +5727,10 @@ export function AvwapChart({ secondarySync }: AvwapChartProps = {}) {
       {!isSecondaryPane && (
         <>
       {/* ── 1. Top Control Bar ── */}
-      <div className="bg-gray-900/80 border-b border-gray-800 p-3 flex flex-wrap items-center justify-between gap-3 backdrop-blur-md sticky top-0 z-20">
-        {/* Left: Market & Interval Selectors & Stock Search */}
-        <div className="flex items-center gap-2.5 flex-wrap">
+      <div className="bg-gray-900/80 border-b border-gray-800 px-3 py-2 flex flex-col gap-2 backdrop-blur-md sticky top-0 z-20">
+        {/* Always-visible row: Market + Search + Collapsible Group Toggle + PC Watchlist ☰ */}
+        <div className="flex items-center justify-between gap-2 flex-wrap w-full">
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
           {/* Market Toggle (Index mode) */}
           <div className="inline-flex flex-wrap max-w-full rounded-lg bg-gray-800/80 p-1 border border-gray-700">
             {MARKET_BUTTONS.map((m) => {
@@ -5985,61 +6006,117 @@ export function AvwapChart({ secondarySync }: AvwapChartProps = {}) {
               </button>
             )}
           </div>
+          </div>
 
-
-          {/* Interval Toggle */}
-          <div className="inline-flex items-center rounded-lg bg-gray-800/80 p-1 border border-gray-700">
-            {[
-              { id: "1D", label: "D" },
-              { id: "1W", label: "W" },
-              { id: "1M", label: "M" },
-              { id: "1Q", label: "Q" },
-              { id: "1Y", label: "Y" },
-            ].map((it) => (
+          <div className="flex items-center gap-1.5 flex-wrap ml-auto">
+            {/* Interval Toggle (항상 표시 — 접기 버튼과 같은 행) */}
+            <div className="inline-flex items-center rounded-lg bg-gray-800/80 p-0.5 border border-gray-700 shrink-0">
+              {[
+                { id: "1D", label: "D" },
+                { id: "1W", label: "W" },
+                { id: "1M", label: "M" },
+                { id: "1Q", label: "Q" },
+                { id: "1Y", label: "Y" },
+              ].map((it) => (
+                <button
+                  key={it.id}
+                  onClick={() => {
+                    setSelectedInterval(it.id as any);
+                    if (isSplitMode) {
+                      setIsSplitMode(false);
+                      try {
+                        localStorage.setItem("mtt_avwap_split_wd", "false");
+                      } catch {}
+                    }
+                  }}
+                  className={`px-2 py-1 text-xs font-bold rounded-md transition-all ${
+                    !isSplitActive && selectedInterval === it.id
+                      ? "bg-emerald-600 text-white shadow-md"
+                      : "text-gray-400 hover:text-white"
+                  }`}
+                >
+                  {it.label}
+                </button>
+              ))}
+              <div className="w-px h-4 bg-gray-700 mx-0.5" />
               <button
-                key={it.id}
-                onClick={() => {
-                  setSelectedInterval(it.id as any);
-                  if (isSplitMode) {
-                    setIsSplitMode(false);
-                    try {
-                      localStorage.setItem("mtt_avwap_split_wd", "false");
-                    } catch {}
-                  }
-                }}
-                className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all ${
-                  !isSplitActive && selectedInterval === it.id
-                    ? "bg-emerald-600 text-white shadow-md"
+                type="button"
+                onClick={toggleSplitMode}
+                disabled={availableSplitLayout === "none"}
+                data-testid="avwap-split-toggle"
+                title={
+                  availableSplitLayout === "none"
+                    ? "화면 너비 500px 이상(PC · 폴더블 펼침)에서 주봉·일봉 분할 지원"
+                    : availableSplitLayout === "vertical"
+                    ? "주봉(상) + 일봉(하) 2분할 보기 (가로 ≥800px에서 좌우 분할)"
+                    : "주봉(좌) + 일봉(우) 가로 2분할 보기"
+                }
+                className={`px-2 py-1 text-xs font-bold rounded-md transition-all ${
+                  availableSplitLayout === "none"
+                    ? "text-gray-600 cursor-not-allowed"
+                    : isSplitActive
+                    ? "bg-cyan-600 text-white shadow-md"
                     : "text-gray-400 hover:text-white"
                 }`}
               >
-                {it.label}
+                W|D
               </button>
-            ))}
-            <div className="w-px h-4 bg-gray-700 mx-0.5" />
+            </div>
             <button
               type="button"
-              onClick={toggleSplitMode}
-              disabled={availableSplitLayout === "none"}
-              data-testid="avwap-split-toggle"
-              title={
-                availableSplitLayout === "none"
-                  ? "화면 너비 500px 이상(PC · 폴더블 펼침)에서 주봉·일봉 분할 지원"
-                  : availableSplitLayout === "vertical"
-                  ? "주봉(상) + 일봉(하) 2분할 보기 (가로 ≥800px에서 좌우 분할)"
-                  : "주봉(좌) + 일봉(우) 가로 2분할 보기"
-              }
-              className={`px-2.5 py-1 text-xs font-bold rounded-md transition-all ${
-                availableSplitLayout === "none"
-                  ? "text-gray-600 cursor-not-allowed"
-                  : isSplitActive
-                  ? "bg-cyan-600 text-white shadow-md"
-                  : "text-gray-400 hover:text-white"
+              data-testid="avwap-toolbar-toggle"
+              aria-expanded={isToolbarExpanded}
+              onClick={toggleToolbarExpanded}
+              title={isToolbarExpanded ? "차트 설정·지표 그룹 접기" : "차트 설정·지표 그룹 펼치기"}
+              className={`px-2 py-1 rounded-md border text-[11px] font-bold flex items-center gap-1 transition-all whitespace-nowrap shrink-0 ${
+                isToolbarExpanded
+                  ? "bg-gray-700/80 text-white border-gray-500"
+                  : "bg-gray-800 text-gray-300 border-gray-700 hover:text-white hover:bg-gray-700"
               }`}
             >
-              W|D
+              <span>차트·지표</span>
+              <span className="text-[9px]">{isToolbarExpanded ? "▲" : "▼"}</span>
             </button>
+            {watchGroups && watchGroups.length > 0 && (
+              <button
+                type="button"
+                data-testid="avwap-watchlist-toggle"
+                aria-label={isWatchlistOpen ? "관심종목 패널 접기" : "관심종목 패널 펼치기"}
+                aria-expanded={isWatchlistOpen}
+                onClick={toggleWatchlistOpen}
+                title={isWatchlistOpen ? "관심종목 패널 접기" : "관심종목 패널 펼치기"}
+                className={`hidden md:inline-flex p-1.5 rounded-md border transition-all shrink-0 ${
+                  isWatchlistOpen
+                    ? "bg-cyan-600/90 text-white border-cyan-400 shadow-sm"
+                    : "bg-gray-800 text-gray-300 border-gray-700 hover:text-white hover:bg-gray-700"
+                }`}
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="w-4 h-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </svg>
+              </button>
+            )}
           </div>
+        </div>
+
+        {/* Collapsible group: Mode + Indicators */}
+        {isToolbarExpanded && (
+          <div
+            data-testid="avwap-toolbar-collapsible"
+            className="w-full flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-gray-800/70"
+          >
+            <div className="flex items-center gap-2.5 flex-wrap">
 
           {/* KR Stock Price DB Toggle (stock_price 우선, 없으면 백엔드 fallback) */}
           {isKrStockSymbol && (
@@ -6790,37 +6867,9 @@ export function AvwapChart({ secondarySync }: AvwapChartProps = {}) {
           >
             {enabledAnchors.size > 0 ? "앵커 전체 ON" : "앵커 전체 OFF"}
           </button>
-          {watchGroups && watchGroups.length > 0 && (
-            <button
-              type="button"
-              data-testid="avwap-watchlist-toggle"
-              aria-label={isWatchlistOpen ? "관심종목 패널 접기" : "관심종목 패널 펼치기"}
-              aria-expanded={isWatchlistOpen}
-              onClick={toggleWatchlistOpen}
-              title={isWatchlistOpen ? "관심종목 패널 접기" : "관심종목 패널 펼치기"}
-              className={`p-1.5 rounded-md border transition-all ${
-                isWatchlistOpen
-                  ? "bg-cyan-600/90 text-white border-cyan-400 shadow-sm"
-                  : "bg-gray-800 text-gray-300 border-gray-700 hover:text-white hover:bg-gray-700"
-              }`}
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                className="w-4 h-4"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="3" y1="6" x2="21" y2="6" />
-                <line x1="3" y1="12" x2="21" y2="12" />
-                <line x1="3" y1="18" x2="21" y2="18" />
-              </svg>
-            </button>
-          )}
         </div>
+          </div>
+        )}
       </div>
 
       {/* ── 2. Anchor Badges Bar & Controls ── */}

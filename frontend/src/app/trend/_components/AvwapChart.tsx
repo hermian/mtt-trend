@@ -27,6 +27,7 @@ import { useDebounce, useDebouncedCallback } from "@/hooks/useDebounce";
 import {
   api,
   type AvwapPoint,
+  type AvwapWatchItem,
   type ChartDrawingPoint,
   type ChartDrawingResponse,
   type ChartDrawingType,
@@ -1641,6 +1642,90 @@ export function AvwapChart({ secondarySync }: AvwapChartProps = {}) {
       isSelectingRef.current = false;
     }, 150);
   }, [router, searchParams]);
+
+  // AVWAP 관심종목(노선별 그룹) 조회 — primary pane 전용
+  const { data: watchGroups } = useQuery({
+    queryKey: ["avwapWatchlist"],
+    queryFn: api.getAvwapWatchlist,
+    enabled: !isSecondaryPane,
+    staleTime: 5 * 60 * 1000,
+  });
+  const [selectedWatchGroupId, setSelectedWatchGroupId] = useState<number | null>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = Number(localStorage.getItem("mtt_avwap_watch_group"));
+        if (Number.isFinite(saved) && saved > 0) return saved;
+      } catch {}
+    }
+    return null;
+  });
+  const [isWatchlistOpen, setIsWatchlistOpen] = useState<boolean>(() => {
+    if (isSecondaryPane) return false;
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("mtt_avwap_watchlist_open");
+        if (saved !== null) return saved === "true";
+      } catch {}
+      return window.innerWidth >= 1024;
+    }
+    return false;
+  });
+  const toggleWatchlistOpen = useCallback(() => {
+    setIsWatchlistOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("mtt_avwap_watchlist_open", String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    if (isSecondaryPane) return;
+    window.dispatchEvent(new CustomEvent("mtt:avwap-watchlist-mounted", { detail: { mounted: true } }));
+    const onToggle = () => toggleWatchlistOpen();
+    window.addEventListener("mtt:toggle-avwap-watchlist", onToggle);
+    return () => {
+      window.removeEventListener("mtt:toggle-avwap-watchlist", onToggle);
+      window.dispatchEvent(new CustomEvent("mtt:avwap-watchlist-mounted", { detail: { mounted: false } }));
+    };
+  }, [isSecondaryPane, toggleWatchlistOpen]);
+  const activeWatchGroup = useMemo(() => {
+    if (!watchGroups || watchGroups.length === 0) return null;
+    return watchGroups.find((g) => g.id === selectedWatchGroupId) || watchGroups[0];
+  }, [watchGroups, selectedWatchGroupId]);
+
+  const handleSelectWatchItem = useCallback(
+    (item: AvwapWatchItem) => {
+      if (!item.supported) return;
+      const marketLabel =
+        item.country === "us"
+          ? item.asset_type === "etf"
+            ? "US_ETF"
+            : "US"
+          : item.asset_type === "etf"
+          ? "ETF"
+          : "KOSPI";
+      handleSelectStock({ code: item.code, name: item.name, market: marketLabel });
+    },
+    [handleSelectStock]
+  );
+
+  const handleStepWatchItem = useCallback(
+    (delta: -1 | 1) => {
+      if (!activeWatchGroup) return;
+      const supported = activeWatchGroup.items.filter((it) => it.supported);
+      if (supported.length === 0) return;
+      const curIdx = supported.findIndex(
+        (it) => symbol && it.code.toUpperCase() === symbol.toUpperCase()
+      );
+      const nextIdx =
+        curIdx < 0
+          ? 0
+          : (curIdx + delta + supported.length) % supported.length;
+      handleSelectWatchItem(supported[nextIdx]);
+    },
+    [activeWatchGroup, symbol, handleSelectWatchItem]
+  );
 
   // Clear stock search and return to market index mode
   const handleClearStock = useCallback((targetMarket?: AvwapMarket) => {
@@ -6705,6 +6790,36 @@ export function AvwapChart({ secondarySync }: AvwapChartProps = {}) {
           >
             {enabledAnchors.size > 0 ? "앵커 전체 ON" : "앵커 전체 OFF"}
           </button>
+          {watchGroups && watchGroups.length > 0 && (
+            <button
+              type="button"
+              data-testid="avwap-watchlist-toggle"
+              aria-label={isWatchlistOpen ? "관심종목 패널 접기" : "관심종목 패널 펼치기"}
+              aria-expanded={isWatchlistOpen}
+              onClick={toggleWatchlistOpen}
+              title={isWatchlistOpen ? "관심종목 패널 접기" : "관심종목 패널 펼치기"}
+              className={`p-1.5 rounded-md border transition-all ${
+                isWatchlistOpen
+                  ? "bg-cyan-600/90 text-white border-cyan-400 shadow-sm"
+                  : "bg-gray-800 text-gray-300 border-gray-700 hover:text-white hover:bg-gray-700"
+              }`}
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className="w-4 h-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <line x1="3" y1="12" x2="21" y2="12" />
+                <line x1="3" y1="18" x2="21" y2="18" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
 
@@ -7028,6 +7143,7 @@ export function AvwapChart({ secondarySync }: AvwapChartProps = {}) {
         </>
       )}
 
+      <div className="flex-1 flex min-w-0 min-h-0 relative">
       <div
         data-testid={!isSecondaryPane && isSplitActive ? "avwap-split-container" : undefined}
         data-split-layout={!isSecondaryPane ? splitLayout : undefined}
@@ -8427,6 +8543,141 @@ export function AvwapChart({ secondarySync }: AvwapChartProps = {}) {
         )}
       </div>
         </div>
+      </div>
+
+      {/* ── Right Watchlist Sidebar / Drawer (PC inline collapsible + Mobile slide-over) ── */}
+      {!isSecondaryPane && isWatchlistOpen && watchGroups && watchGroups.length > 0 && activeWatchGroup && (
+        <>
+          {/* Mobile backdrop */}
+          <div
+            data-testid="avwap-watchlist-backdrop"
+            onClick={toggleWatchlistOpen}
+            className="md:hidden fixed inset-0 bg-black/60 z-40"
+          />
+          <aside
+            data-testid="avwap-watchlist-panel"
+            aria-label="관심종목 목록"
+            className="fixed md:static top-0 right-0 bottom-0 z-50 md:z-auto w-60 md:w-56 shrink-0 bg-gray-900 border-l border-gray-800 flex flex-col min-h-0 shadow-2xl md:shadow-none pt-14 md:pt-0"
+          >
+            {/* Header */}
+            <div className="px-2.5 py-2 border-b border-gray-800 flex items-center justify-between gap-1.5 shrink-0">
+              <span className="text-xs font-bold text-gray-100">관심종목</span>
+              <div className="flex items-center gap-1">
+                <div className="inline-flex items-center rounded border border-gray-700 overflow-hidden">
+                  <button
+                    type="button"
+                    data-testid="avwap-watchlist-prev"
+                    onClick={() => handleStepWatchItem(-1)}
+                    title="이전 종목"
+                    className="px-1.5 py-0.5 text-[10px] bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white transition-colors"
+                  >
+                    ◀
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="avwap-watchlist-next"
+                    onClick={() => handleStepWatchItem(1)}
+                    title="다음 종목"
+                    className="px-1.5 py-0.5 text-[10px] bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white border-l border-gray-700 transition-colors"
+                  >
+                    ▶
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={toggleWatchlistOpen}
+                  aria-label="관심종목 패널 닫기"
+                  title="닫기"
+                  className="p-1 rounded text-gray-400 hover:text-white hover:bg-gray-800 text-xs leading-none"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Group Selector */}
+            <div className="p-2 border-b border-gray-800 shrink-0">
+              <select
+                aria-label="관심종목 그룹 선택"
+                data-testid="avwap-watchlist-group-select"
+                value={activeWatchGroup.id}
+                onChange={(e) => {
+                  const id = Number(e.target.value);
+                  setSelectedWatchGroupId(id);
+                  try {
+                    localStorage.setItem("mtt_avwap_watch_group", String(id));
+                  } catch {}
+                }}
+                className="w-full bg-gray-800 text-gray-100 border border-gray-700 rounded-md px-2 py-1 text-[11px] font-bold focus:outline-none focus:border-cyan-500"
+              >
+                {watchGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({g.items.length})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Vertical Stock List */}
+            <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-gray-800/60">
+              {activeWatchGroup.items.map((item) => {
+                const isActive =
+                  !!symbol && item.code.toUpperCase() === symbol.toUpperCase();
+                const targetM = item.country === "us" ? "nasdaq100" : "kospi";
+                return (
+                  <button
+                    key={`${activeWatchGroup.id}-${item.code}`}
+                    type="button"
+                    disabled={!item.supported}
+                    onClick={() => {
+                      handleSelectWatchItem(item);
+                      if (window.innerWidth < 768) {
+                        setIsWatchlistOpen(false);
+                      }
+                    }}
+                    onMouseEnter={() => {
+                      if (item.supported) prefetchSoon(targetM, item.code);
+                    }}
+                    onMouseLeave={cancelPrefetch}
+                    title={
+                      !item.supported
+                        ? `${item.name} (${item.code}) — 로컬 ${item.country.toUpperCase()} 시세 DB 미보유`
+                        : `${item.name} (${item.code}) · ${item.country.toUpperCase()}`
+                    }
+                    className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] transition-colors ${
+                      !item.supported
+                        ? "text-gray-600 cursor-not-allowed opacity-60"
+                        : isActive
+                        ? "bg-cyan-950/70 text-cyan-200 border-l-2 border-cyan-400 font-bold"
+                        : "text-gray-200 hover:bg-gray-800/70 hover:text-white"
+                    }`}
+                  >
+                    <div className="min-w-0 flex flex-col">
+                      <span className={`truncate ${!item.supported ? "line-through" : ""}`}>
+                        {item.name}
+                      </span>
+                      <span className="text-[10px] font-mono text-gray-500">
+                        {item.code}
+                      </span>
+                    </div>
+                    <span
+                      className={`shrink-0 text-[9px] px-1.5 py-0.5 rounded font-bold uppercase ${
+                        !item.supported
+                          ? "bg-gray-800 text-gray-500"
+                          : item.country === "us"
+                          ? "bg-indigo-950/80 text-indigo-300 border border-indigo-800/60"
+                          : "bg-emerald-950/80 text-emerald-300 border border-emerald-800/60"
+                      }`}
+                    >
+                      {!item.supported ? "미보유" : item.country}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+        </>
+      )}
       </div>
     </div>
   );

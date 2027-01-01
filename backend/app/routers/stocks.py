@@ -22,6 +22,7 @@ from app.database import get_db
 from app.models import ThemeDaily, ThemeStockDaily, SOURCE_52W, SOURCE_MTT
 from app.utils.mtime_utils import newest_mtime
 from app.schemas import (
+    AvwapWatchGroup,
     DailyFocusAddRequest,
     DailyFocusAddResponse,
     DailyFocusStatusResponse,
@@ -651,3 +652,10 @@ def add_to_daily_focus(payload: DailyFocusAddRequest):
         code=code,
         name=name,
     )
+
+
+@router.get("/avwap-watchlist", response_model=List[AvwapWatchGroup])
+def list_avwap_watchlist():
+    from app.utils.avwap_watchlist_utils import get_avwap_watchlist_groups
+
+    return get_avwap_watchlist_groups()

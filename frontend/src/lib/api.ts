@@ -254,6 +254,13 @@ export interface MarketFlowResponse {
   data: MarketFlowPoint[];
 }
 
+export interface MarketBreadthResponse {
+  market: "KOSPI" | "KOSDAQ";
+  rise?: number | null;
+  steady?: number | null;
+  fall?: number | null;
+}
+
 export interface ForeignFlowPoint {
   date: string;
   net?: number;
@@ -709,6 +716,13 @@ export const api = {
   // GET /api/charts/market-flow/dates → string[]
   getMarketFlowDates: async (): Promise<string[]> => {
     const { data } = await apiClient.get<string[]>("/api/charts/market-flow/dates");
+    return data;
+  },
+  // GET /api/charts/market-breadth?market=KOSPI|KOSDAQ → MarketBreadthResponse
+  getMarketBreadth: async (market: "KOSPI" | "KOSDAQ"): Promise<MarketBreadthResponse> => {
+    const { data } = await apiClient.get<MarketBreadthResponse>("/api/charts/market-breadth", {
+      params: { market },
+    });
     return data;
   },
   // GET /api/charts/wics-months → { months: string[] }
@@ -1192,7 +1206,26 @@ export const api = {
     );
     return data;
   },
+
+  getAvwapWatchlist: async (): Promise<AvwapWatchGroup[]> => {
+    const { data } = await apiClient.get<AvwapWatchGroup[]>("/api/stocks/avwap-watchlist");
+    return data;
+  },
 };
+
+export interface AvwapWatchItem {
+  code: string;
+  name: string;
+  country: string;
+  asset_type: string;
+  supported: boolean;
+}
+
+export interface AvwapWatchGroup {
+  id: number;
+  name: string;
+  items: AvwapWatchItem[];
+}
 
 
 export interface CustomAnchorCreate {

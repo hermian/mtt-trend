@@ -159,6 +159,13 @@ class MarketFlowResponse(BaseModel):
     data: List[MarketFlowPoint]
 
 
+class MarketBreadthResponse(BaseModel):
+    market: str
+    rise: Optional[int] = None
+    steady: Optional[int] = None
+    fall: Optional[int] = None
+
+
 # --- Foreign Spot/Futures Flow Schemas (#12) ---
 class ForeignFlowPoint(BaseModel):
     date: str
@@ -894,6 +901,20 @@ class DailyFocusStatusResponse(BaseModel):
     stop_price: Optional[float] = None
     sell_price: Optional[float] = None
     atr14: Optional[float] = None
+
+
+class AvwapWatchItem(BaseModel):
+    code: str
+    name: str
+    country: str = "kr"
+    asset_type: str = "stock"
+    supported: bool = True
+
+
+class AvwapWatchGroup(BaseModel):
+    id: int
+    name: str
+    items: List[AvwapWatchItem]
 
 
 # --- Weekly Stock Return Top 20 ---

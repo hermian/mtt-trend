@@ -2,7 +2,7 @@
 // 모바일 전용 헤더 - 햄버거 버튼 + 타이틀
 
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import { MobileHeader } from "../MobileHeader";
 
 describe("MobileHeader", () => {
@@ -64,5 +64,24 @@ describe("MobileHeader", () => {
 
     const header = container.firstChild as HTMLElement;
     expect(header?.className).toContain("z-40");
+  });
+
+  it("AVWAP 관심종목 활성 시 우측 삼선 버튼을 표시하고 토글 이벤트를 발생시켜야 한다", () => {
+    const onMenuOpen = vi.fn();
+    const onToggle = vi.fn();
+    window.addEventListener("mtt:toggle-avwap-watchlist", onToggle);
+    render(<MobileHeader onMenuOpen={onMenuOpen} />);
+
+    expect(screen.queryByRole("button", { name: "관심종목 열기" })).not.toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent("mtt:avwap-watchlist-mounted", { detail: { mounted: true } }));
+    });
+    const rightBtn = screen.getByRole("button", { name: "관심종목 열기" });
+    fireEvent.click(rightBtn);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onMenuOpen).not.toHaveBeenCalled();
+
+    window.removeEventListener("mtt:toggle-avwap-watchlist", onToggle);
   });
 });
